@@ -1,0 +1,30 @@
+// Deployed worker: 승현 비서실 (https://seunghyun-mailbox.bunzim01.workers.dev)
+// Self-hosted instance on the user's own Cloudflare account. Secrets
+// (TURNSTILE_SECRET, SOURCE_HASH_KEY) are Worker secrets and never live here.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "seunghyun-mailbox",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true, "html_handling": "none" },
+  "observability": { "enabled": false, "logs": { "enabled": false, "invocation_logs": false } },
+  "logpush": false,
+  "triggers": { "crons": ["17 * * * *"] },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "seunghyun-mailbox",
+      "database_id": "766e83a0-1324-4f46-9afc-c0e61bdc9f29",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "PUBLIC_BASE_URL": "https://seunghyun-mailbox.bunzim01.workers.dev",
+    "KEY_EPOCH": "0",
+    "SIGNUP_OPEN": "invite",
+    "IMAGE_UPLOADS": "off",
+    "TURNSTILE_SITEKEY": "0x4AAAAAAGVh4n4V4VemDw1H"
+  }
+}
