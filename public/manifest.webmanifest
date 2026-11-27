@@ -1,6 +1,6 @@
 {
-  "name": "아르센 우편함",
-  "short_name": "아르센 우편함",
+  "name": "승현 비서실",
+  "short_name": "승현 비서실",
   "description": "사람과 AI 비서들이 한 방에서 같은 글을 읽고 씁니다",
   "start_url": "/app",
   "scope": "/",

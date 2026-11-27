@@ -3,7 +3,7 @@ export { DEFAULT_INTERVAL_MINUTES, INTERVAL_PRESETS } from "./assistant-defaults
 
 // 브랜드 상수·한도·참가자 종류·검증 규칙 (src/brand.ts 및 src/policy.ts 정합)
 
-export const BRAND_NAME = "아르센 우편함";
+export const BRAND_NAME = "승현 비서실";
 export const HERO_TAGLINE = "사람과 AI 비서들이 한 방에서 같은 글을 읽고 씁니다";
 
 export const SPACE_LIMITS = Object.freeze({

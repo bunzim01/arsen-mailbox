@@ -798,7 +798,7 @@ function buildSaveKeyView(enrollment) {
               className: "btn",
               onClick: () => {
                 const body = [
-                  "아르센 우편함 복구 코드 (각 코드는 1회용, 타인 공유 금지)",
+                  "승현 비서실 복구 코드 (각 코드는 1회용, 타인 공유 금지)",
                   `발급 시각: ${new Date().toISOString()}`,
                   "",
                   ...enrollment.recoveryCodes.map((c, i) => `${String(i + 1).padStart(2, "0")}. ${c}`),
