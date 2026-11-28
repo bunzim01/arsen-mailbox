@@ -35,6 +35,12 @@ body {
   display: none !important;
 }
 
+/* 대화 화면에서는 문서가 통째로 스크롤되지 않는다(방 헤더·입력창이 제자리에 남는다). */
+body.is-immersive {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
 h1,
 h2,
 h3,
@@ -838,8 +844,10 @@ label {
    6. 앱 레이아웃 (/app): 방 목록 | 대화 | 참가자
    ========================================================================= */
 .app-shell {
-  height: 100dvh;
-  min-height: 100dvh;
+  /* 실제 보이는 높이는 app.js 가 --app-h 로 넣어 준다(없으면 dvh).
+   * iOS 인앱 브라우저(WKWebView)는 dvh 를 잘못 계산하거나 늦게 갱신해
+   * 화면이 페이지째로 스크롤되며 상단 헤더가 사라졌다. */
+  height: var(--app-h, 100dvh);
   width: 100%;
   display: grid;
   grid-template-columns: var(--rooms-w) minmax(0, 1fr) var(--members-w);
@@ -878,6 +886,14 @@ label {
   justify-content: space-between;
   gap: var(--sp-2);
   flex-shrink: 0;
+}
+
+/* 방 헤더(음성 토글 포함)는 모바일에서 화면 맨 위에 붙어 있게 한다. */
+.chat-pane > .pane-topbar,
+.guest-shell > .pane-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 6;
 }
 
 .pane-title {
@@ -1079,6 +1095,8 @@ label {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   padding-block: var(--sp-5) var(--sp-4);
   display: flex;
   flex-direction: column;
@@ -1095,10 +1113,15 @@ label {
   font-weight: 500;
 }
 
+/* 한 줄 폭 계산: 줄(.msg-row)이 대화 영역 폭을 그대로 차지해야
+ * 말풍선 안쪽의 100% 기준(%, calc)이 확정된 폭을 얻는다.
+ * 예전에는 내 글(.is-mine)은 줄 폭이 내용에 맞춰 줄어드는 상태라
+ * Mozilla·WebKit 모두에서 "안녕"이 한 글자 폭으로 쪼그라들었다. */
 .msg-row {
   display: flex;
   gap: var(--sp-2);
   align-items: flex-start;
+  width: 100%;
   max-width: 100%;
   min-width: 0;
   margin-top: var(--sp-4);
@@ -1121,6 +1144,8 @@ label {
   display: flex;
   flex-direction: column;
   gap: 0;
+  flex: 0 1 auto;
+  /* 32px 아바타 + 8px 간격 */
   min-width: 0;
   max-width: min(36rem, calc(100% - 40px));
 }
@@ -1164,8 +1189,11 @@ label {
   border: 1px solid var(--line);
   color: var(--text);
   font-size: var(--fs-15);
+  /* 짧은 글은 한 줄, 긴 글은 줄 폭까지만: 내용 폭으로 시작해 100%에서 멈춘다. */
+  width: fit-content;
   max-width: 100%;
   min-width: 0;
+  flex: 0 1 auto;
 }
 
 .msg-row.is-mine .msg-bubble {
@@ -1269,6 +1297,7 @@ label {
   background: var(--surface);
   border-top: 1px solid var(--line);
   padding-block: var(--sp-3);
+  padding-bottom: max(var(--sp-3), env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
@@ -1716,8 +1745,7 @@ label {
    9. 초대받은 사람 화면 (/r/{room}/#k=)
    ========================================================================= */
 .guest-shell {
-  height: 100dvh;
-  min-height: 100dvh;
+  height: var(--app-h, 100dvh);
   max-width: 800px;
   margin: 0 auto;
   display: flex;
@@ -2109,6 +2137,13 @@ label:not(.check-row) {
 .voice-mic.is-listening {
   background: var(--accent-soft);
   color: var(--accent);
+}
+
+/* 마이크를 여는 동안: 눌렀다는 것이 바로 보이게 */
+.voice-mic.is-starting {
+  background: var(--accent-soft);
+  color: var(--accent);
+  animation: voice-blink 1.2s ease-in-out infinite;
 }
 
 .voice-bar {

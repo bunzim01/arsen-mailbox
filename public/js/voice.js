@@ -3,7 +3,7 @@
 // - 읽기는 window.speechSynthesis(ko-KR), 받아쓰기는 SpeechRecognition(ko-KR).
 // - 모드·자동 전송 설정은 이 기기에만 저장(localStorage)하고 서버로 보내지 않는다.
 
-import { el, icon } from "./dom.js?v=2.5.0";
+import { el, icon } from "./dom.js?v=2.5.1";
 
 const MODE_KEY = "arsen.voiceMode.v1";
 const AUTO_SEND_KEY = "arsen.voiceAutoSend.v1";
@@ -19,6 +19,74 @@ const RecognitionCtor = (() => {
   }
 })();
 
+// 마이크가 "켜지는 중"인 채로 이만큼 지나면 원인을 알려 준다(인앱 브라우저는 조용히 막힌다).
+const START_TIMEOUT_MS = 5000;
+
+/** 지금 열린 브라우저가 어떤 환경인지 — 안내 문구를 원인별로 고르기 위해 */
+function detectBrowserEnv() {
+  const ua = navigator.userAgent || "";
+  const ios =
+    /iPad|iPhone|iPod/.test(ua) ||
+    (navigator.platform === "MacIntel" && (navigator.maxTouchPoints || 0) > 1);
+  const android = /Android/.test(ua);
+  const inApp = [
+    [/KAKAOTALK/i, "카카오톡"],
+    [/NAVER\(inapp/i, "네이버 앱"],
+    [/Instagram/i, "인스타그램"],
+    [/FBAN|FBAV|FB_IAB/i, "페이스북 앱"],
+    [/\bLine\//i, "라인 앱"],
+    [/KAKAOSTORY|DaumApps/i, "다음 앱"],
+    [/Twitter/i, "X 앱"],
+  ].find(([pattern]) => pattern.test(ua));
+  return {
+    ios,
+    android,
+    inApp: inApp ? inApp[1] : "",
+    safari: !android && /Safari/i.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/i.test(ua),
+    chrome: /Chrome\//i.test(ua) && !/CriOS|EdgiOS|OPiOS/i.test(ua),
+  };
+}
+
+const ENV = detectBrowserEnv();
+
+/** 인앱 브라우저·다른 브라우저처럼 "다른 곳에서 열어야" 해결되는 경우의 안내 */
+function openElsewhereHint() {
+  if (ENV.inApp) {
+    return ENV.ios
+      ? `${ENV.inApp} 안에서는 마이크를 쓸 수 없어요. 오른쪽 위 ⌄ 메뉴에서 'Safari로 열기'를 눌러 주세요.`
+      : `${ENV.inApp} 안에서는 마이크를 쓸 수 없어요. 오른쪽 위 메뉴에서 '다른 브라우저로 열기'를 눌러 주세요.`;
+  }
+  if (ENV.ios && !ENV.safari) return "아이폰에서는 Safari에서만 마이크를 쓸 수 있어요. Safari로 열어 주세요.";
+  if (ENV.android && !ENV.chrome) return "Android에서는 Chrome에서 마이크를 쓸 수 있어요. Chrome으로 열어 주세요.";
+  if (window.isSecureContext === false) return "음성 인식은 https 주소에서만 쓸 수 있어요.";
+  return "";
+}
+
+/** 음성 인식 자체가 없을 때(미지원 브라우저·인앱 브라우저) */
+function unsupportedToast() {
+  const hint = openElsewhereHint();
+  if (hint) return hint;
+  return ENV.ios
+    ? "이 화면에서는 음성 인식을 지원하지 않아요. Safari에서 열어 주세요."
+    : "이 브라우저는 음성 인식을 지원하지 않아요. Chrome 최신 버전에서 써 주세요.";
+}
+
+/** 마이크·음성 인식 권한이 거절됐을 때 */
+function permissionToast() {
+  const hint = openElsewhereHint();
+  if (hint) return hint;
+  if (ENV.ios) return "마이크와 음성 인식을 허용하지 않았어요. 설정 앱 › Safari › 마이크를 켜고 다시 눌러 주세요.";
+  return "마이크 권한이 필요해요. 주소창 왼쪽 자물쇠에서 마이크를 '허용'으로 바꾸고 다시 눌러 주세요.";
+}
+
+/** "여는 중"에서 아무 반응 없이 멈췄을 때 */
+function stalledToast() {
+  const hint = openElsewhereHint();
+  if (hint) return hint;
+  if (ENV.ios) return "마이크가 열리지 않았어요. 설정 앱 › Safari › 마이크를 켜고 다시 눌러 주세요.";
+  return "음성 인식이 시작되지 않았어요. 마이크 권한을 확인한 뒤 다시 눌러 주세요.";
+}
+
 const settings = {
   mode: readFlag(MODE_KEY, false),
   autoSend: readFlag(AUTO_SEND_KEY, true),
@@ -29,6 +97,14 @@ let speaking = false;
 let recognition = null;
 let manualStop = false;
 let starting = false;
+let startTimer = 0;
+
+// iOS는 사용자 터치/클릭으로 시작한 읽기만 허용한다. 첫 터치에서 한 번 열어 두고,
+// 그 전에 도착한 글은 잠시 모아 두었다가 그 터치 때 읽어 준다.
+let speechPrimed = false;
+let pendingSpeech = [];
+let primeHintShown = false;
+let cachedVoices = [];
 
 const listeners = new Set();
 const spokenKeys = new Set();
@@ -104,6 +180,53 @@ export function toggleVoiceMode() {
   setVoiceMode(!settings.mode);
 }
 
+function clearStartTimer() {
+  if (startTimer) {
+    window.clearTimeout(startTimer);
+    startTimer = 0;
+  }
+}
+
+function refreshVoices() {
+  try {
+    cachedVoices = window.speechSynthesis?.getVoices?.() || [];
+  } catch {
+    cachedVoices = [];
+  }
+}
+
+/** iOS에서 speechSynthesis는 사용자 동작 안에서만 열린다 — 첫 터치에 미리 열어 둔다. */
+function primeSpeech() {
+  if (speechPrimed || !("speechSynthesis" in window)) return;
+  try {
+    const warm = new SpeechSynthesisUtterance(" ");
+    warm.lang = "ko-KR";
+    warm.volume = 0;
+    warm.rate = 1.4;
+    window.speechSynthesis.speak(warm);
+    speechPrimed = true;
+  } catch {
+    return;
+  }
+  refreshVoices();
+  const queued = pendingSpeech;
+  pendingSpeech = [];
+  for (const text of queued) speakNow(text);
+}
+
+function primeOnFirstGesture() {
+  if (!("speechSynthesis" in window)) return;
+  const handler = () => primeSpeech();
+  for (const type of ["pointerdown", "touchend", "keydown"]) {
+    window.addEventListener(type, handler, { once: true, capture: true, passive: true });
+  }
+  window.addEventListener("load", refreshVoices, { once: true });
+  window.speechSynthesis.addEventListener?.("voiceschanged", refreshVoices);
+  window.speechSynthesis.onvoiceschanged = refreshVoices;
+}
+
+primeOnFirstGesture();
+
 /** 방을 떠나거나 키가 폐기될 때: 읽기·듣기를 모두 멈춘다(설정은 유지) */
 export function stopVoiceSession() {
   stopListening();
@@ -142,7 +265,13 @@ export function buildVoiceToggleButton() {
       "aria-label": "음성 대화 모드",
       "aria-pressed": "false",
       title: "음성 대화 모드 켜기",
-      onClick: () => toggleVoiceMode(),
+      onClick: () => {
+        primeSpeech();
+        if (!("speechSynthesis" in window)) {
+          showToast("이 브라우저는 읽어 주기를 지원하지 않아요. 마이크만 쓸 수 있어요.");
+        }
+        toggleVoiceMode();
+      },
     },
     icon("voice"),
     el("span", { className: "voice-toggle-label", text: "음성" }),
@@ -197,9 +326,9 @@ export function buildVoiceStatusBar() {
 
   subscribe(bar, () => {
     bar.hidden = !settings.mode;
-    const next = listening ? "listening" : speaking ? "speaking" : "idle";
-    state.dataset.state = next;
-    stateText.textContent = next === "listening" ? "듣는 중" : next === "speaking" ? "읽는 중" : "대기 중";
+    const next = listening ? "listening" : starting ? "starting" : speaking ? "speaking" : "idle";
+    state.dataset.state = next === "starting" ? "listening" : next;
+    stateText.textContent = next === "listening" ? "듣는 중" : next === "starting" ? "마이크 여는 중" : next === "speaking" ? "읽는 중" : "대기 중";
     if (autoCheck.checked !== settings.autoSend) autoCheck.checked = settings.autoSend;
     stopButton.hidden = !speaking;
   });
@@ -224,20 +353,24 @@ export function buildMicButton() {
   });
   subscribe(button, () => {
     button.setAttribute("aria-pressed", String(listening));
+    button.setAttribute("aria-busy", String(starting));
     button.classList.toggle("is-listening", listening);
+    button.classList.toggle("is-starting", starting);
     button.setAttribute("aria-label", listening ? "음성 인식 중지" : "음성으로 말하기");
     button.title = listening
       ? "듣는 중 · 눌러서 멈추기"
-      : settings.mode && settings.autoSend
-        ? "음성으로 말하기 (말이 끝나면 자동 전송)"
-        : "음성으로 말하기";
+      : starting
+        ? "마이크 여는 중"
+        : settings.mode && settings.autoSend
+          ? "음성으로 말하기 (말이 끝나면 자동 전송)"
+          : "음성으로 말하기";
   });
   return button;
 }
 
 function startListening() {
   if (!RecognitionCtor) {
-    showToast("이 브라우저는 음성 인식을 지원하지 않아요. Chrome·Safari 최신 버전에서 써 주세요.");
+    showToast(unsupportedToast());
     return;
   }
   if (listening || starting) return;
@@ -245,12 +378,13 @@ function startListening() {
   if (!ta) return;
   // 읽는 도중에 말을 시작하면 읽기를 멈춰 마이크가 스피커 소리를 받아쓰지 않게 한다.
   stopSpeaking();
+  primeSpeech();
 
   let engine;
   try {
     engine = new RecognitionCtor();
   } catch {
-    showToast("음성 인식을 시작하지 못했어요. 잠시 뒤 다시 시도해 주세요.");
+    showToast(stalledToast());
     return;
   }
 
@@ -259,6 +393,7 @@ function startListening() {
   let interimText = "";
   manualStop = false;
   starting = true;
+  notify();
 
   engine.lang = "ko-KR";
   engine.continuous = false;
@@ -266,6 +401,7 @@ function startListening() {
   engine.maxAlternatives = 1;
 
   engine.onstart = () => {
+    clearStartTimer();
     starting = false;
     listening = true;
     notify();
@@ -285,21 +421,26 @@ function startListening() {
     syncComposer(target);
   };
   engine.onerror = (event) => {
+    clearStartTimer();
     starting = false;
     listening = false;
     const reason = event?.error || "";
     if (reason === "aborted") return;
     if (reason === "not-allowed" || reason === "service-not-allowed") {
-      showToast("마이크 권한이 필요해요. 주소창 옆 자물쇠에서 마이크를 허용한 뒤 다시 눌러 주세요.");
+      showToast(permissionToast());
     } else if (reason === "no-speech") {
       showToast("말소리가 들리지 않았어요. 마이크를 눌러 다시 말해 주세요.");
     } else if (reason === "audio-capture") {
-      showToast("마이크를 찾지 못했어요. 기기 마이크 연결을 확인해 주세요.");
+      showToast(ENV.inApp ? stalledToast() : "마이크를 찾지 못했어요. 기기 마이크 연결을 확인해 주세요.");
     } else if (reason === "network") {
       showToast("음성 인식 서버에 연결하지 못했어요. 잠시 뒤 다시 시도해 주세요.");
+    } else {
+      showToast(stalledToast());
     }
+    notify();
   };
   engine.onend = () => {
+    clearStartTimer();
     starting = false;
     listening = false;
     const shouldSend = settings.mode && settings.autoSend && !manualStop && finalText.trim().length > 0;
@@ -315,18 +456,38 @@ function startListening() {
   try {
     engine.start();
   } catch {
+    clearStartTimer();
     starting = false;
     recognition = null;
     listening = false;
     notify();
-    showToast("음성 인식을 시작하지 못했어요. 잠시 뒤 다시 시도해 주세요.");
+    showToast(stalledToast());
+    return;
   }
+
+  // 인앱 브라우저는 마이크를 조용히 막아 두기도 한다: 시작도 오류도 없으면 원인을 알려 준다.
+  clearStartTimer();
+  startTimer = window.setTimeout(() => {
+    startTimer = 0;
+    if (listening || recognition !== engine) return;
+    try {
+      engine.abort();
+    } catch {
+      /* 이미 끝난 인식 */
+    }
+    if (recognition === engine) recognition = null;
+    starting = false;
+    notify();
+    showToast(stalledToast());
+  }, START_TIMEOUT_MS);
 }
 
 export function stopListening() {
+  clearStartTimer();
   if (!recognition) {
-    if (listening) {
+    if (listening || starting) {
       listening = false;
+      starting = false;
       notify();
     }
     return;
@@ -354,6 +515,8 @@ function pickKoreanVoice(synth) {
   } catch {
     voices = [];
   }
+  // iOS는 voiceschanged 전에 빈 목록을 줄 수 있다 — 미리 받아 둔 목록으로 보충한다.
+  if (!voices.length) voices = cachedVoices;
   if (!voices.length) return null;
   return (
     voices.find((v) => /^ko[-_]KR$/i.test(v.lang || "")) ||
@@ -401,7 +564,7 @@ function refreshSpeaking() {
   notify();
 }
 
-function speak(text) {
+function speakNow(text) {
   const synth = window.speechSynthesis;
   if (!synth || !text) return;
   let utterance;
@@ -430,6 +593,21 @@ function speak(text) {
   notify();
 }
 
+/** 읽기 요청 — iOS는 터치 없이 시작한 읽기를 막으므로, 첫 터치 전이면 모아 둔다. */
+function speak(text) {
+  if (!("speechSynthesis" in window) || !text) return;
+  if (!speechPrimed) {
+    pendingSpeech.push(text);
+    if (pendingSpeech.length > 5) pendingSpeech.shift();
+    if (!primeHintShown) {
+      primeHintShown = true;
+      showToast("새 글을 읽어 드릴 수 있게 화면을 한 번 눌러 주세요.");
+    }
+    return;
+  }
+  speakNow(text);
+}
+
 export function stopSpeaking() {
   try {
     window.speechSynthesis?.cancel();
@@ -447,6 +625,7 @@ export function stopSpeaking() {
  */
 export function announceNewMessages(roomId, messages, { isOwn = null } = {}) {
   if (!settings.mode || !("speechSynthesis" in window)) return;
+  if (document.visibilityState !== "visible") return;
   if (!Array.isArray(messages)) return;
   for (const message of messages) {
     if (!message || !message.text) continue;
