@@ -1,6 +1,6 @@
 import { Refused } from "./policy";
 
-export const AVATAR_PRESETS = ["chatgpt", "claude", "cue", "gemini", "hark", "instinct", "keyring", "muse", "pickle", "vooy"];
+export const AVATAR_PRESETS = ["chatgpt", "claude", "cue", "gemini", "hark", "instinct", "keyring", "keyring-blue", "muse", "pickle", "vooy"];
 const MAX_AVATAR_BYTES = 8_192;
 const EDGE = 96;
 

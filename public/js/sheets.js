@@ -1,5 +1,5 @@
-import { createImagePicker } from "./images.js?v=2.5.1";
-import { assistantDefault } from "./assistant-defaults.js?v=2.5.1";
+import { createImagePicker } from "./images.js?v=2.5.5";
+import { assistantDefault } from "./assistant-defaults.js?v=2.5.5";
 // 시트·모달 화면 모음 (화면 6 참가자 넣기, 화면 7 참가자 상세·재발급, 답 옮기기, 새 방·방 수정)
 // - 보안 수칙 4: 참가자 추가 창과 재발급 창을 열 때마다 전달 방식을 기본값 '헤더(header)'로 초기화
 // - 보안 수칙 6: 연결 상태(created / connected / last_seen)는 추측하지 않고 서버가 준 status 값만 표시
@@ -9,6 +9,7 @@ import {
   DEFAULT_INTERVAL_MINUTES,
   INTERVAL_PRESETS,
   PARTICIPANT_KINDS,
+  avatarPresetLabel,
   errorMessage,
   kindMeta,
   resolveIntervalMinutes,
@@ -16,8 +17,8 @@ import {
   validateIntervalMinutesInput,
   validateMessageInput,
   validateNameInput,
-} from "./constants.js?v=2.5.1";
-import { AVATAR_PRESETS, PARTICIPANT_FILTERS, avatarThumbnail, participantNotes, participantRole, participantRoleLabel } from "./participant-avatar.js?v=2.5.1";
+} from "./constants.js?v=2.5.5";
+import { AVATAR_PRESETS, PARTICIPANT_FILTERS, avatarThumbnail, participantNotes, participantRole, participantRoleLabel } from "./participant-avatar.js?v=2.5.5";
 import {
   appendNodes,
   buildAvatar,
@@ -30,8 +31,8 @@ import {
   formatAgo,
   icon,
   resolveLastCheckedSeconds,
-} from "./dom.js?v=2.5.1";
-import { getKindUsageCounts, recordKindUsage } from "./keystore.js?v=2.5.1";
+} from "./dom.js?v=2.5.5";
+import { getKindUsageCounts, recordKindUsage } from "./keystore.js?v=2.5.5";
 
 /** 서버가 돌려준 status 값만으로 3단계 표시 정보를 만든다(클라이언트 추측 금지) */
 export function serverParticipantStatus(p) {
@@ -1026,7 +1027,7 @@ export function openParticipantDetailSheet(
       const preset = el("select", { id: "member-avatar-preset", className: "select" },
         el("option", { value: "keep", text: "현재 이미지 유지" }),
         el("option", { value: "default", text: "기본 이미지로 복귀" }),
-        ...AVATAR_PRESETS.map((id) => el("option", { value: id, text: kindMeta({kind:"assistant",ai_type:id}).label })),
+        ...AVATAR_PRESETS.map((id) => el("option", { value: id, text: avatarPresetLabel(id) })),
       );
       const file = el("input", { id: "member-avatar-file", type: "file", className: "input", accept: "image/png,image/jpeg,image/webp" });
       preset.addEventListener("change", () => { file.value = ""; });

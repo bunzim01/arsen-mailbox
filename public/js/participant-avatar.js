@@ -1,4 +1,4 @@
-export const AVATAR_PRESETS = ["chatgpt", "claude", "cue", "gemini", "hark", "instinct", "keyring", "muse", "pickle", "vooy"];
+export const AVATAR_PRESETS = ["chatgpt", "claude", "cue", "gemini", "hark", "instinct", "keyring", "keyring-blue", "muse", "pickle", "vooy"];
 export const PARTICIPANT_FILTERS = [
   ["all", "전체"], ["human", "사람"], ["llm", "LLM"], ["assistant", "비서"],
 ];
@@ -73,4 +73,4 @@ export async function avatarThumbnail(file) {
     bitmap.close();
   }
 }
-import { el } from "./dom.js?v=2.5.1";
+import { el } from "./dom.js?v=2.5.5";

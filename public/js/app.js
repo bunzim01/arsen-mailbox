@@ -1,7 +1,7 @@
 // 아르센 우편함 v2 메인 앱 컨트롤러 (화면 1~9 라우팅 · 폴링 · 보안 수칙 통합)
 
-import { apiRequest, isAuthRefusal } from "./api.js?v=2.5.1";
-import { applyChatPreferences, notifyAssistantReply, openChatSettings, shouldSubmitMessage } from "./chat-settings.js?v=2.5.1";
+import { apiRequest, isAuthRefusal } from "./api.js?v=2.5.5";
+import { applyChatPreferences, notifyAssistantReply, openChatSettings, shouldSubmitMessage } from "./chat-settings.js?v=2.5.5";
 import {
   BRAND_NAME,
   HERO_TAGLINE,
@@ -16,7 +16,7 @@ import {
   errorMessage,
   kindMeta,
   validateMessageInput,
-} from "./constants.js?v=2.5.1";
+} from "./constants.js?v=2.5.5";
 import {
   buildAvatar,
   buildHeroIllustration,
@@ -35,7 +35,7 @@ import {
   isLongMessage,
   nowSeconds,
   refreshLiveCheckNodes,
-} from "./dom.js?v=2.5.1";
+} from "./dom.js?v=2.5.5";
 import {
   clearRoomKey,
   clearSpaceKey,
@@ -49,7 +49,7 @@ import {
   setRoomRemember,
   setSpaceKey,
   setSpaceRemember,
-} from "./keystore.js?v=2.5.1";
+} from "./keystore.js?v=2.5.5";
 import {
   createSheetManager,
   makeTwoStepButton,
@@ -61,17 +61,18 @@ import {
   openRoomCreateSheet,
   openRoomManageSheet,
   serverParticipantStatus,
-} from "./sheets.js?v=2.5.1&history=2&maintenance=1";
-import { PARTICIPANT_FILTERS, participantNotes, participantRole, participantRoleLabel } from "./participant-avatar.js?v=2.5.1";
-import { initTheme } from "./theme.js?v=2.5.1";
-import { createImagePicker, createImageViewer, formatImageBytes, postImage } from "./images.js?v=2.5.1";
+} from "./sheets.js?v=2.5.5&history=2&maintenance=1";
+import { PARTICIPANT_FILTERS, participantNotes, participantRole, participantRoleLabel } from "./participant-avatar.js?v=2.5.5";
+import { initTheme } from "./theme.js?v=2.5.5";
+import { createImagePicker, createImageViewer, formatImageBytes, postImage } from "./images.js?v=2.5.5";
+import { createMentionPicker } from "./mention.js?v=2.5.5";
 import {
   announceNewMessages,
   buildMicButton,
   buildVoiceStatusBar,
   buildVoiceToggleButton,
   stopVoiceSession,
-} from "./voice.js?v=2.5.1";
+} from "./voice.js?v=2.5.5";
 
 initTheme();
 initViewportHeight();
@@ -953,6 +954,13 @@ function storeRoster(roomId, members) {
 
 function profileWithAvatar(p) {
   return p ? { ...p, avatarUrl: state.avatarUrls.get(p.avatar_rev) } : null;
+}
+
+/** 지금 이 화면에서 나(입력자)로 앉아 있는 참가자 — 멘션 목록에서 뺀다 */
+function selfParticipantId() {
+  if (state.route === "guest") return state.guestMeta.meId || "";
+  const owner = currentParticipants().find((p) => p.is_owner);
+  return owner ? owner.participant_id : "";
 }
 
 function loadRosterAvatars(roomId, members, spaceKey, participantKey = null) {
@@ -2148,6 +2156,12 @@ function buildComposer({ isGuest }) {
     changed: () => syncInputState(),
   });
   composerPicker = { refresh: () => { imagePicker.refresh(); syncSendButton(); } };
+  // 전송 키(keydown) 판정보다 먼저 붙어야 팝업이 Enter를 먼저 가로챌 수 있다.
+  const mentionPicker = createMentionPicker(textarea, {
+    getMembers: currentParticipants,
+    getSelfId: selfParticipantId,
+    profileOf: profileWithAvatar,
+  });
   function syncSendButton() {
     const hasImage = state.imageUploads && Boolean(state.imageDraft);
     sendBtn.disabled = sending || imagePicker.working || (!textarea.value.trim() && !hasImage) ||
@@ -2236,6 +2250,7 @@ function buildComposer({ isGuest }) {
           });
           if (generation !== state.sessionGen || view !== state.roomGen) return;
           imagePicker.clear();
+          mentionPicker.close();
           textarea.value = "";
           textarea.rows = 1;
           state.replyTo = null;
@@ -2265,7 +2280,7 @@ function buildComposer({ isGuest }) {
     buildVoiceStatusBar(),
     imagePicker.bar,
     el("div", { className: "composer-row", role: "group", "aria-label": "메시지 작성" },
-      ...imagePicker.buttons, relayBtn, textarea, buildMicButton(), sendBtn),
+      mentionPicker.element, ...imagePicker.buttons, relayBtn, textarea, buildMicButton(), sendBtn),
     shortcutHint,
     imagePicker.status,
     feedback,

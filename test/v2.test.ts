@@ -1334,6 +1334,13 @@ describe("v2.2 scoped conversations", () => {
     }
     expect(routeQuestion("비서들: 확인", [{ ...vooy, name: "비서들" }, pickle])).toEqual(direct);
     expect(routeQuestion("출첵: 확인", [{ ...vooy, name: "출첵1" }, pickle])).toEqual(direct);
+    // 입력창 @멘션 자동완성이 넣는 형태(@모두·이름 그대로)도 같은 규칙으로 풀린다.
+    const keyring = { id: "3", name: "스크롤데이 키링", ai_type: "other" };
+    const everyone = [...members, keyring];
+    expect(routeQuestion("@모두 확인 부탁해요", everyone))
+      .toEqual(everyone.map(({ id }) => ({ id, step: null, direct: false })));
+    expect(routeQuestion("@스크롤데이 키링 확인 부탁해요", everyone))
+      .toEqual([{ id: keyring.id, step: null, direct: true }]);
   });
 
   it("routes group calls only to active assistants and leaves ordinary posts unassigned", async () => {
@@ -1674,6 +1681,22 @@ describe("v2.2 scoped conversations", () => {
     await ok(patchMe(owner.key, { retention_days: 90 }));
     await ok(patchMe(owner.key, { retention_days: 30, confirm: "보관 기간 단축" }));
     await denied(exportFrom("json", owner.key, `&since=${first.next}&until=${first.until}&policy=${first.policy}`), 409, "policy_changed");
+  });
+
+  it("accepts the blue-keyring avatar preset and leaves the red keyring untouched", async () => {
+    const owner = await ok(signup());
+    const r = await room(owner.key);
+    const p = pathOf(r.room_id);
+    const seat = await member(r.room_id, owner.key, "스크롤데이 키링");
+    const path = `${p}/participants/${seat.participant_id}`;
+    expect(await ok(call(path, "PATCH", owner.key, { avatar_preset: "keyring-blue" })))
+      .toMatchObject({ participant_id: seat.participant_id, avatar_preset: "keyring-blue" });
+    expect((await ok(call(p + "/participants", "GET", owner.key))).participants
+      .find((row) => row.participant_id === seat.participant_id))
+      .toMatchObject({ avatar_preset: "keyring-blue" });
+    // 기존 빨간 안경 키링은 그대로 쓸 수 있어야 한다.
+    expect(await ok(call(path, "PATCH", owner.key, { avatar_preset: "keyring" })))
+      .toMatchObject({ avatar_preset: "keyring" });
   });
 
   it("keeps uploaded image access in the authorized room and cleans replaced or revoked photos", async () => {

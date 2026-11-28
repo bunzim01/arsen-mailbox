@@ -5,10 +5,11 @@
 import {
   RETENTION_SECONDS,
   SENSITIVE_PATTERN,
+  avatarPresetSource,
   kindMeta,
   resolveIntervalMinutes,
-} from "./constants.js?v=2.5.1";
-import { applyTheme, getThemeMode, onThemeChange } from "./theme.js?v=2.5.1";
+} from "./constants.js?v=2.5.5";
+import { applyTheme, getThemeMode, onThemeChange } from "./theme.js?v=2.5.5";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -306,7 +307,7 @@ export function buildAvatar(name, kindKey = "other", sizeClass = "", profile = n
   const resolvedKind = meta?.id || "other";
 
   const source = profile?.avatarUrl || (profile?.avatar_preset
-    ? kindMeta({ kind: "assistant", ai_type: profile.avatar_preset }).avatarSrc
+    ? avatarPresetSource(profile.avatar_preset)
     : meta?.avatarSrc);
   if (source) {
     const cls = sizeClass ? `avatar has-art ${sizeClass}` : "avatar has-art";

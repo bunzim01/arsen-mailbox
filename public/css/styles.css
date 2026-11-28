@@ -1321,6 +1321,99 @@ label {
   display: flex;
   align-items: flex-end;
   gap: var(--sp-2);
+  position: relative;
+}
+
+/* @멘션 자동완성 — 입력창 바로 위에 뜨는 둥근 카드 */
+.mention-pop {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + var(--sp-2));
+  z-index: 30;
+  max-width: 420px;
+  max-height: min(48vh, 320px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--sp-2);
+  border: 1px solid var(--chat-canvas-line, var(--line));
+  border-radius: var(--radius-lg);
+  background: var(--chat-composer-bg, var(--surface));
+  box-shadow: var(--shadow-float);
+  -webkit-overflow-scrolling: touch;
+  animation: mention-pop-in 120ms ease-out;
+}
+
+.mention-pop[hidden] {
+  display: none;
+}
+
+@keyframes mention-pop-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mention-pop { animation: none; }
+}
+
+.mention-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mention-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  width: 100%;
+  min-height: var(--control-h);
+  padding: var(--sp-2) var(--sp-3);
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--chat-canvas-ink, var(--text));
+  font: inherit;
+  font-size: var(--fs-14);
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mention-item[data-active="true"] {
+  background: var(--accent-soft);
+}
+
+.mention-item:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.mention-all-avatar {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: transparent;
+}
+
+.mention-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.mention-role {
+  flex-shrink: 0;
+  margin-left: auto;
+  padding: 1px var(--sp-2);
+  border: 1px solid var(--chat-canvas-line, var(--line));
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-12);
+  line-height: var(--lh-snug);
+  color: var(--chat-canvas-muted, var(--muted));
+  white-space: nowrap;
 }
 
 .composer-input {
