@@ -372,6 +372,7 @@ export function toSpeechText(raw) {
   text = text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
   text = text.replace(/https?:\/\/\S+/g, " 링크 ");
   text = text.replace(/^[ \t]*#{1,6}[ \t]*/gm, "");
+  text = text.replace(/^[ \t]*[-•·][ \t]+/gm, "");
   text = text.replace(/[*_~>|#]+/g, " ");
   text = text.replace(/[ \t]+/g, " ");
   text = text.replace(/\s*\n\s*/g, " ");
