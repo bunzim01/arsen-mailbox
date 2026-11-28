@@ -9,7 +9,7 @@ const MODE_KEY = "arsen.voiceMode.v1";
 const AUTO_SEND_KEY = "arsen.voiceAutoSend.v1";
 const MAX_SPEECH_CHARS = 600;
 const MAX_SPOKEN_KEYS = 300;
-const TOAST_MS = 3600;
+const TOAST_MS = 5000;
 
 const RecognitionCtor = (() => {
   try {
@@ -243,6 +243,8 @@ function startListening() {
   if (listening || starting) return;
   const ta = currentTextarea();
   if (!ta) return;
+  // 읽는 도중에 말을 시작하면 읽기를 멈춰 마이크가 스피커 소리를 받아쓰지 않게 한다.
+  stopSpeaking();
 
   let engine;
   try {
