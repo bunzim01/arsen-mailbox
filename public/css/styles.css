@@ -1263,6 +1263,7 @@ label {
 }
 
 /* 글 메뉴(복사·답장·삭제) · 복사 알림 — 카카오톡처럼 딤 위 가운데 플로팅 카드 */
+/* 무거운 backdrop-filter(blur) 없이 반투명 딤 + opacity 페이드만 쓴다. */
 .msg-menu-backdrop {
   position: fixed;
   inset: 0;
@@ -1272,6 +1273,12 @@ label {
   align-items: center;
   justify-content: center;
   padding: var(--sp-6);
+  opacity: 0;
+  transition: opacity 160ms ease-out;
+}
+
+.msg-menu-backdrop.is-open {
+  opacity: 1;
 }
 
 .msg-menu-card {
@@ -1284,6 +1291,30 @@ label {
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-float);
+  /* transform·opacity만 움직여 GPU로 그린다(레이아웃 리플로우 없음). */
+  opacity: 0;
+  transform: scale(0.92);
+  transform-origin: center;
+  will-change: opacity, transform;
+  transition:
+    opacity 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.msg-menu-backdrop.is-open .msg-menu-card {
+  opacity: 1;
+  transform: scale(1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .msg-menu-backdrop,
+  .msg-menu-card {
+    transition: none;
+  }
+
+  .msg-menu-card {
+    transform: none;
+  }
 }
 
 .msg-menu-item {
@@ -1381,6 +1412,44 @@ label {
   gap: var(--sp-1);
   align-items: center;
   margin: 2px var(--sp-1) 0;
+}
+
+/* 말풍선 안쪽 아래 '전체보기 ›' — 얇은 구분선을 긋고 카카오톡처럼 말풍선 폭 전체를 쓴다. */
+.msg-expand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  width: calc(100% + var(--sp-3) * 2);
+  margin: var(--sp-2) calc(var(--sp-3) * -1) calc(var(--sp-2) * -1);
+  padding: var(--sp-2) var(--sp-3);
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-13);
+  font-weight: 600;
+  line-height: var(--lh-snug);
+  text-align: left;
+  cursor: pointer;
+}
+
+.msg-expand:hover,
+.msg-expand:focus-visible {
+  color: var(--text);
+}
+
+.msg-expand-chevron {
+  flex-shrink: 0;
+  opacity: 0.65;
+}
+
+.msg-expand-label {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* 답장: 마우스 올림, 키보드 초점, 터치 선택에 맞춰 표시한다. */
@@ -1820,13 +1889,100 @@ label {
   gap: var(--sp-5);
 }
 
-.message-full-meta {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
 .message-full-text {
   min-width: 0;
+  font-size: var(--fs-15);
+  line-height: 1.65;
+  /* 전체 글 화면에서는 손가락으로도 글자를 선택·복사할 수 있게 둔다. */
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* 전체 글 화면(카카오톡 '전체보기') — 거의 전체 화면으로 열리는 전용 창 */
+.sheet-panel-full {
+  width: 100%;
+  max-width: 680px;
+  height: min(88dvh, 860px);
+  max-height: 88dvh;
+}
+
+.viewer-header {
+  padding-left: var(--sp-4);
+  padding-right: var(--sp-2);
+}
+
+.viewer-heading {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.viewer-title {
+  margin: 0;
+  font-size: var(--fs-15);
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.viewer-when {
+  font-size: var(--fs-12);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.viewer-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex-shrink: 0;
+}
+
+.viewer-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: var(--control-h-sm);
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--fs-13);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.viewer-copy-btn:hover,
+.viewer-copy-btn:focus-visible {
+  background: var(--surface-subtle);
+}
+
+.viewer-copy-btn.is-done {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.viewer-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--sp-5) var(--sp-5) calc(var(--sp-5) + env(safe-area-inset-bottom, 0px));
+  gap: var(--sp-3);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.viewer-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-12);
 }
 
 .kind-grid {
@@ -2124,6 +2280,14 @@ label {
     border-bottom: 0;
   }
 
+  /* 전체 글 화면은 휴대폰에서 화면을 꽉 채워 연다. */
+  .sheet-panel-full {
+    width: 100%;
+    max-width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+  }
+
   .sheet-handle {
     display: block;
   }
@@ -2154,6 +2318,10 @@ label {
 
   .sheet-body {
     padding: var(--sp-4);
+  }
+
+  .viewer-body {
+    padding: var(--sp-4) var(--sp-4) calc(var(--sp-4) + env(safe-area-inset-bottom, 0px));
   }
 }
 

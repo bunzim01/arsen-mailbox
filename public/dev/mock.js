@@ -1,4 +1,4 @@
-import { ASSISTANT_DEFAULTS, assistantDefault } from "../js/assistant-defaults.js?v=2.5.9";
+import { ASSISTANT_DEFAULTS, assistantDefault } from "../js/assistant-defaults.js?v=2.5.10";
 // 로컬 개발·검수 전용 2.3 API 계약 목 엔진 (배포물 제외: .assetsignore 에 등록됨)
 // 운영 키·실제 서버 호출 없음. 모든 데이터는 프로세스 메모리에만 존재한다.
 
@@ -10,7 +10,7 @@ import {
   SENSITIVE_PATTERN,
   SPACE_LIMITS,
   TRUST_NOTICE_SHORT,
-} from "../js/constants.js?v=2.5.9";
+} from "../js/constants.js?v=2.5.10";
 
 const VALID_AI_TYPES = new Set([
   "human",

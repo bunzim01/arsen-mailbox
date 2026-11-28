@@ -1,7 +1,7 @@
 // 아르센 우편함 v2 메인 앱 컨트롤러 (화면 1~9 라우팅 · 폴링 · 보안 수칙 통합)
 
-import { apiRequest, isAuthRefusal } from "./api.js?v=2.5.9";
-import { applyChatPreferences, notifyAssistantReply, openChatSettings, shouldSubmitMessage } from "./chat-settings.js?v=2.5.9";
+import { apiRequest, isAuthRefusal } from "./api.js?v=2.5.10";
+import { applyChatPreferences, notifyAssistantReply, openChatSettings, shouldSubmitMessage } from "./chat-settings.js?v=2.5.10";
 import {
   BRAND_NAME,
   HERO_TAGLINE,
@@ -16,7 +16,7 @@ import {
   errorMessage,
   kindMeta,
   validateMessageInput,
-} from "./constants.js?v=2.5.9";
+} from "./constants.js?v=2.5.10";
 import {
   buildAvatar,
   buildHeroIllustration,
@@ -35,7 +35,7 @@ import {
   isLongMessage,
   nowSeconds,
   refreshLiveCheckNodes,
-} from "./dom.js?v=2.5.9";
+} from "./dom.js?v=2.5.10";
 import {
   clearRoomKey,
   clearSpaceKey,
@@ -49,7 +49,7 @@ import {
   setRoomRemember,
   setSpaceKey,
   setSpaceRemember,
-} from "./keystore.js?v=2.5.9";
+} from "./keystore.js?v=2.5.10";
 import {
   createSheetManager,
   makeTwoStepButton,
@@ -61,18 +61,18 @@ import {
   openRoomCreateSheet,
   openRoomManageSheet,
   serverParticipantStatus,
-} from "./sheets.js?v=2.5.9&history=2&maintenance=1";
-import { PARTICIPANT_FILTERS, participantNotes, participantRole, participantRoleLabel } from "./participant-avatar.js?v=2.5.9";
-import { initTheme } from "./theme.js?v=2.5.9";
-import { createImagePicker, createImageViewer, formatImageBytes, postImage } from "./images.js?v=2.5.9";
-import { createMentionPicker } from "./mention.js?v=2.5.9";
+} from "./sheets.js?v=2.5.10&history=2&maintenance=1";
+import { PARTICIPANT_FILTERS, participantNotes, participantRole, participantRoleLabel } from "./participant-avatar.js?v=2.5.10";
+import { initTheme } from "./theme.js?v=2.5.10";
+import { createImagePicker, createImageViewer, formatImageBytes, postImage } from "./images.js?v=2.5.10";
+import { createMentionPicker } from "./mention.js?v=2.5.10";
 import {
   announceNewMessages,
   buildMicButton,
   buildVoiceStatusBar,
   buildVoiceToggleButton,
   stopVoiceSession,
-} from "./voice.js?v=2.5.9";
+} from "./voice.js?v=2.5.10";
 
 initTheme();
 initViewportHeight();
@@ -274,7 +274,27 @@ function downloadTextFile(filename, content) {
 // ---- 말풍선 꾹 누르기(복사·답장·삭제) --------------------------------------------------------------
 const LONG_PRESS_MS = 450;
 const LONG_PRESS_MOVE_PX = 10;
+// 메뉴가 뜬 직후 손가락을 떼면 브라우저가 그 자리에 click을 하나 더 보낸다(고스트 클릭).
+// 그 click이 방금 뜬 항목이나 딤을 눌러 버리지 않도록, 손을 뗀 뒤 이 시간 동안은 click을 삼킨다.
+const MENU_GHOST_CLICK_MS = 380;
+const MENU_OPEN_ANIM_MS = 160;
 let toastTimer = null;
+
+/** 지금 화면에 닿아 있는 손가락·단추 수. 메뉴를 띄운 손가락이 아직 떨어지지 않았는지 판단한다. */
+let pointersDown = 0;
+for (const [type, delta] of [
+  ["pointerdown", 1],
+  ["pointerup", -1],
+  ["pointercancel", -1],
+]) {
+  document.addEventListener(
+    type,
+    () => {
+      pointersDown = Math.max(0, pointersDown + delta);
+    },
+    true,
+  );
+}
 
 /** 화면 아래에 잠깐 뜨는 알림(복사했어요 / 삭제했어요) */
 function showToast(text) {
@@ -351,7 +371,8 @@ function attachBubbleActions(bubble, row, open) {
     window.setTimeout(() => {
       suppressClick = false;
     }, 700);
-    navigator.vibrate?.(8);
+    // 메뉴가 떴다는 것을 손끝으로 알린다(꾹 누르기가 인식된 순간 한 번, 미지원 기기는 무시).
+    navigator.vibrate?.(12);
     open({ x, y });
   };
 
@@ -380,6 +401,16 @@ function attachBubbleActions(bubble, row, open) {
     bubble.addEventListener(type, () => {
       if (timer !== null) stop();
     });
+
+  // 꾹 누르기로 메뉴가 뜬 직후 손을 떼는 순간에는 브라우저가 만드는 기본 클릭까지 막아 둔다.
+  for (const type of ["pointerup", "touchend"])
+    bubble.addEventListener(
+      type,
+      (e) => {
+        if (suppressClick) e.preventDefault();
+      },
+      { passive: false },
+    );
 
   // 터치에서는 기본 글자 선택을 아예 시작하지 않는다(데스크톱 드래그 선택은 그대로).
   bubble.addEventListener("selectstart", (e) => {
@@ -422,6 +453,34 @@ function openMessageMenu(items, trigger = null) {
   const previousFocus = trigger || document.activeElement;
   const backdrop = el("div", { className: "msg-menu-backdrop" });
   const card = el("div", { className: "msg-menu-card", role: "menu", "aria-label": "메시지 메뉴" });
+
+  /* ---- 고스트 클릭 지킴이 ----
+     꾹 누르기로 메뉴가 뜬 순간에도 손가락은 아직 화면에 닿아 있다. 그 상태에서 손을 떼면
+     브라우저가 손가락 자리에 click을 하나 더 보내는데, 그 click이 방금 뜬 항목(복사·답장·삭제)이나
+     딤을 그대로 눌러 버린다. 그래서 [메뉴가 열린 뒤 380ms]와 [메뉴를 띄운 손가락이 떨어진 뒤 380ms]
+     동안 메뉴·딤에 닿는 click은 모두 삼킨다. 다른 곳을 새로 누른 진짜 탭은 그대로 둔다. */
+  const openedAt = performance.now();
+  let guardUntil = openedAt + MENU_GHOST_CLICK_MS;
+  const guarded = () => performance.now() < guardUntil;
+  const releaseTypes = ["pointerup", "pointercancel", "touchend", "touchcancel"];
+  const stopWatchingRelease = () => {
+    for (const type of releaseTypes) document.removeEventListener(type, onRelease, true);
+  };
+  function onRelease() {
+    // 누르고 한참 있다 떼는 경우까지 막도록, 떨어진 시점부터 다시 가드를 건다.
+    guardUntil = Math.max(guardUntil, performance.now() + MENU_GHOST_CLICK_MS);
+    stopWatchingRelease();
+  }
+  if (pointersDown > 0) for (const type of releaseTypes) document.addEventListener(type, onRelease, true);
+  const onClickCapture = (e) => {
+    if (!guarded()) return;
+    if (e.target !== backdrop && !card.contains(e.target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+  };
+  document.addEventListener("click", onClickCapture, true);
+
   const buttons = items.map(({ label, iconName, danger, run }) =>
     el(
       "button",
@@ -431,6 +490,8 @@ function openMessageMenu(items, trigger = null) {
         role: "menuitem",
         onClick: async (e) => {
           e.stopPropagation();
+          // 고스트 클릭이 위 지킴이를 빠져나와도 항목이 눌리지 않게 한 번 더 막는다.
+          if (guarded()) return;
           closeMessageMenu();
           await run();
         },
@@ -442,9 +503,23 @@ function openMessageMenu(items, trigger = null) {
   card.append(...buttons);
   backdrop.appendChild(card);
   backdrop.addEventListener("click", (e) => {
-    if (e.target === backdrop) closeMessageMenu();
+    if (e.target !== backdrop) return;
+    if (guarded()) return;
+    closeMessageMenu();
   });
   document.body.appendChild(backdrop);
+
+  /* ---- 카톡처럼 부드럽게 뜨기 ----
+     처음 붙인 프레임은 opacity 0·scale(0.92)로 두고, 다음 프레임에서 .is-open을 붙여
+     transform·opacity만 트랜지션한다(레이아웃을 건드리지 않아 끊김이 없다). */
+  const openNow = () => backdrop.classList.add("is-open");
+  const openFrame = window.requestAnimationFrame(() => {
+    // 시작값이 실제로 적용되도록 한 번 읽고 나서 연다.
+    void backdrop.offsetHeight;
+    openNow();
+  });
+  // 화면이 잠깐 가려져 rAF가 늦어도 메뉴가 안 보이는 채로 남지 않게 하는 안전장치
+  const openFallback = window.setTimeout(openNow, MENU_OPEN_ANIM_MS * 2);
 
   const onKeyDown = (e) => {
     if (e.key === "Escape") {
@@ -461,6 +536,10 @@ function openMessageMenu(items, trigger = null) {
   document.addEventListener("keydown", onKeyDown);
   messageMenuCleanup = () => {
     document.removeEventListener("keydown", onKeyDown);
+    document.removeEventListener("click", onClickCapture, true);
+    stopWatchingRelease();
+    window.cancelAnimationFrame(openFrame);
+    window.clearTimeout(openFallback);
     backdrop.remove();
     if (previousFocus && typeof previousFocus.focus === "function" && document.contains(previousFocus))
       previousFocus.focus({ preventScroll: true });
@@ -1874,21 +1953,31 @@ function renderMessagesTimeline(scrollBox, prepended = false) {
     const longMsg = isLongMessage(m.text);
     if (longMsg) bodyNode.classList.add("is-clamped");
 
-    const moreBtn = longMsg
-      ? el("button", {
-          type: "button",
-          className: "mini-action-btn",
-          "aria-haspopup": "dialog",
-          onClick: (e) => openMessageSheet(sheets, {
-            messageId: m.id,
-            sender: displaySender,
-            when: `${formatDateLabel(m.created_at)} ${formatTime(m.created_at)}`,
-            text: m.text,
-            relayed: serverRelayed,
-            hasImage: Boolean(m.image),
-            trigger: e.currentTarget,
-          }),
-        }, "전체보기")
+    // 카카오톡처럼 말풍선 안쪽 아래에 얇은 선을 긋고 '전체보기 ›'를 둔다(누르면 전체 글 화면).
+    const expandBtn = longMsg
+      ? el(
+          "button",
+          {
+            type: "button",
+            className: "msg-expand",
+            "aria-haspopup": "dialog",
+            "aria-label": `${displaySender}의 글 전체 보기`,
+            onClick: (e) => {
+              e.stopPropagation();
+              openMessageSheet(sheets, {
+                messageId: m.id,
+                sender: displaySender,
+                when: `${formatDateLabel(m.created_at)} ${formatTime(m.created_at)}`,
+                text: m.text,
+                relayed: serverRelayed,
+                hasImage: Boolean(m.image),
+                trigger: e.currentTarget,
+              });
+            },
+          },
+          el("span", { className: "msg-expand-label", text: "전체보기" }),
+          icon("chevronRight", "icon-sm msg-expand-chevron"),
+        )
       : null;
 
     // 같은 사람이 5분 안에 이어 쓴 글은 한 묶음으로 보여 아바타·이름 반복을 없앤다.
@@ -1963,6 +2052,7 @@ function renderMessagesTimeline(scrollBox, prepended = false) {
       }) : null,
       m.text ? bodyNode : null,
       buildQuestionStatus(m, isGuest),
+      expandBtn,
     );
 
     const metaRow = grouped
@@ -2011,7 +2101,6 @@ function renderMessagesTimeline(scrollBox, prepended = false) {
         { className: "msg-col" },
         metaRow,
         el("div", { className: "msg-bubble-row" }, bubble, replyBtn, menuBtn),
-        moreBtn ? el("div", { className: "msg-footer-actions" }, moreBtn) : null,
       ),
     );
 

@@ -1,5 +1,5 @@
-import { createImagePicker } from "./images.js?v=2.5.9";
-import { assistantDefault } from "./assistant-defaults.js?v=2.5.9";
+import { createImagePicker } from "./images.js?v=2.5.10";
+import { assistantDefault } from "./assistant-defaults.js?v=2.5.10";
 // 시트·모달 화면 모음 (화면 6 참가자 넣기, 화면 7 참가자 상세·재발급, 답 옮기기, 새 방·방 수정)
 // - 보안 수칙 4: 참가자 추가 창과 재발급 창을 열 때마다 전달 방식을 기본값 '헤더(header)'로 초기화
 // - 보안 수칙 6: 연결 상태(created / connected / last_seen)는 추측하지 않고 서버가 준 status 값만 표시
@@ -17,8 +17,8 @@ import {
   validateIntervalMinutesInput,
   validateMessageInput,
   validateNameInput,
-} from "./constants.js?v=2.5.9";
-import { AVATAR_PRESETS, PARTICIPANT_FILTERS, avatarThumbnail, participantNotes, participantRole, participantRoleLabel } from "./participant-avatar.js?v=2.5.9";
+} from "./constants.js?v=2.5.10";
+import { AVATAR_PRESETS, PARTICIPANT_FILTERS, avatarThumbnail, participantNotes, participantRole, participantRoleLabel } from "./participant-avatar.js?v=2.5.10";
 import {
   appendNodes,
   buildAvatar,
@@ -31,8 +31,8 @@ import {
   formatAgo,
   icon,
   resolveLastCheckedSeconds,
-} from "./dom.js?v=2.5.9";
-import { getKindUsageCounts, recordKindUsage } from "./keystore.js?v=2.5.9";
+} from "./dom.js?v=2.5.10";
+import { getKindUsageCounts, recordKindUsage } from "./keystore.js?v=2.5.10";
 
 /** 서버가 돌려준 status 값만으로 3단계 표시 정보를 만든다(클라이언트 추측 금지) */
 export function serverParticipantStatus(p) {
@@ -113,7 +113,7 @@ export function createSheetManager(sheetRoot) {
     lastTrigger = null;
   }
 
-  function openSheet({ title, trigger = null, buildBody, onDispose = null }) {
+  function openSheet({ title, trigger = null, buildBody, onDispose = null, variant = "default", header = null }) {
     if (activeCleanup) {
       const prev = activeCleanup;
       activeCleanup = null;
@@ -133,23 +133,27 @@ export function createSheetManager(sheetRoot) {
       },
       icon("close"),
     );
+    const isFull = variant === "full";
 
     const bodyBox = el("div", { className: "sheet-body" });
     const panel = el(
       "div",
       {
-        className: "sheet-panel",
+        className: isFull ? "sheet-panel sheet-panel-full" : "sheet-panel",
         role: "dialog",
         "aria-modal": "true",
         "aria-labelledby": titleId,
       },
-      el("div", { className: "sheet-handle", "aria-hidden": "true" }),
-      el(
-        "div",
-        { className: "sheet-header" },
-        el("h2", { id: titleId, className: "pane-title", text: title }),
-        closeBtn,
-      ),
+      isFull ? null : el("div", { className: "sheet-handle", "aria-hidden": "true" }),
+      // variant full: 머리말을 부르는 쪽에서 직접 구성할 수 있다(보낸 사람·복사·닫기 등).
+      header
+        ? header({ titleId, closeBtn, closeSheet })
+        : el(
+            "div",
+            { className: "sheet-header" },
+            el("h2", { id: titleId, className: "pane-title", text: title }),
+            closeBtn,
+          ),
       bodyBox,
     );
 
@@ -1421,34 +1425,56 @@ export function openRelaySheet(
 export function openMessageSheet(sheets, { messageId, sender, when, text, relayed, hasImage, trigger }) {
   sheets.openSheet({
     title: "전체 보기",
+    variant: "full",
     trigger,
+    // 카톡 '전체보기'처럼 위쪽 줄에 보낸 사람·시각, 복사, 닫기를 한 줄로 둔다.
+    header: ({ titleId, closeBtn }) => {
+      const status = el("span", { className: "sr-only", role: "status", "aria-live": "polite" });
+      const label = el("span", { className: "viewer-copy-label", text: "복사" });
+      const copyBtn = el(
+        "button",
+        { type: "button", className: "viewer-copy-btn", "aria-label": "글 전체 복사", title: "글 전체 복사" },
+        icon("copy", "icon-sm"),
+        label,
+      );
+      let resetTimer = null;
+      copyBtn.addEventListener("click", async () => {
+        const copied = await copyPlainText(text);
+        label.textContent = copied ? "복사했어요" : "직접 선택";
+        status.textContent = copied ? "글 전체를 복사했습니다." : "복사할 수 없습니다. 본문을 직접 선택해 복사해 주세요.";
+        copyBtn.classList.toggle("is-done", copied);
+        if (resetTimer !== null) window.clearTimeout(resetTimer);
+        resetTimer = window.setTimeout(() => {
+          label.textContent = "복사";
+          copyBtn.classList.remove("is-done");
+          resetTimer = null;
+        }, 1800);
+      });
+
+      return el(
+        "div",
+        { className: "sheet-header viewer-header" },
+        el(
+          "div",
+          { className: "viewer-heading" },
+          el("h2", { id: titleId, className: "viewer-title", text: sender }),
+          el("span", {
+            className: "viewer-when",
+            text: [relayed ? "사용자가 대신 올림" : "", when].filter(Boolean).join(" · "),
+          }),
+        ),
+        el("div", { className: "viewer-actions" }, status, copyBtn, closeBtn),
+      );
+    },
     buildBody: (bodyBox) => {
+      bodyBox.classList.add("viewer-body");
       const content = buildSafeMessageNodes(text);
       content.classList.add("message-full-text");
       content.dataset.messageId = String(messageId);
-      const status = el("div", { className: "field-hint", role: "status" });
-      const copyBtn = el("button", {
-        type: "button",
-        className: "btn btn-block",
-        onClick: async () => {
-          try {
-            await navigator.clipboard.writeText(text);
-            status.textContent = "글 전체를 복사했습니다.";
-          } catch {
-            status.textContent = "복사할 수 없습니다. 본문을 선택해 복사해 주세요.";
-          }
-        },
-      }, icon("copy", "icon-sm"), "전체 복사");
-
-      bodyBox.append(
-        el("p", {
-          className: "field-hint message-full-meta",
-          text: [sender, relayed ? "사용자가 대신 올림" : "", when].filter(Boolean).join(" · "),
-        }),
-        ...(hasImage ? [el("p", { className: "field-hint message-full-meta", text: "첨부 이미지는 대화에서 볼 수 있습니다." })] : []),
-        el("div", {}, copyBtn, status),
-        content,
-      );
+      bodyBox.append(content);
+      if (hasImage) {
+        bodyBox.append(el("p", { className: "viewer-note", text: "이미지는 대화 화면에서 볼 수 있습니다." }));
+      }
 
       const panel = bodyBox.closest("[role=dialog]");
       panel.addEventListener("keydown", (event) => {
@@ -1463,6 +1489,33 @@ export function openMessageSheet(sheets, { messageId, sender, when, text, relaye
       });
     },
   });
+}
+
+/** 클립보드 API가 막힌 앱 안 브라우저에서도 전체 글을 복사한다(app.js의 같은 방식). */
+async function copyPlainText(text) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // 권한 거절·보안 컨텍스트 아님 → 아래 대체 경로
+  }
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.className = "copy-fallback";
+  document.body.appendChild(area);
+  let copied = false;
+  try {
+    area.select();
+    area.setSelectionRange(0, area.value.length);
+    copied = document.execCommand("copy");
+  } catch {
+    copied = false;
+  }
+  area.remove();
+  return copied;
 }
 
 /** 새 방 만들기 / 방 이름 바꾸기·삭제 시트 */
