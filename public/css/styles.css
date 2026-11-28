@@ -1245,9 +1245,25 @@ label {
   color: var(--text);
 }
 
-/* 터치 기기에서는 꾹 누를 때 기본 글자 선택·콜아웃이 뜨지 않게 미리 막는다(데스크톱 선택은 그대로). */
+/* 터치 기기에서는 꾹 누를 때 기본 글자 선택·콜아웃이 뜨지 않게 미리 막는다(데스크톱 선택은 그대로).
+ * 대화 영역 전체(줄·말풍선·본문·답장 인용·보낸 사람·시각·전체보기 버튼·날짜 구분선)를 대상으로 한다.
+ * 말풍선 한 겹만 막으면 그 안쪽 글자가 안드로이드 크롬의 선택 대상으로 남는다. */
 @media (pointer: coarse) {
-  .msg-bubble {
+  .messages-scroll,
+  .messages-scroll *,
+  .msg-row,
+  .msg-row *,
+  .msg-col,
+  .msg-bubble,
+  .msg-body,
+  .msg-reply-ref,
+  .msg-meta,
+  .msg-footer-actions,
+  .msg-expand,
+  .msg-more-btn,
+  .msg-reply-btn,
+  .msg-bubble-row,
+  .date-divider {
     -webkit-touch-callout: none;
     -webkit-user-select: none;
     user-select: none;
@@ -1346,6 +1362,19 @@ label {
 .msg-menu-item.is-danger:hover,
 .msg-menu-item.is-danger:focus-visible {
   background: var(--danger-soft);
+}
+
+/* 꾹 누른 손가락이 아직 화면에 닿아 있는 채로 카드가 뜨면, 안드로이드 크롬이 카드 안의 '삭제'
+ * 글자를 골라 복사·모두 선택·웹 검색·공유 툴바를 띄웠다. 카드·딤 안쪽은 무조건 선택 불가로 둔다. */
+.msg-menu-backdrop,
+.msg-menu-backdrop *,
+.msg-menu-card,
+.msg-menu-card *,
+.msg-menu-item,
+.msg-menu-item * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 /* 클립보드 API가 막힌 환경에서만 쓰는 숨은 입력상자 */
@@ -1977,6 +2006,14 @@ label {
   overflow-y: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
+}
+
+/* 전체보기 모달 본문만은 손가락으로 글자를 골라 복사할 수 있게 열어 둔다(대화 화면과 별개). */
+.viewer-body,
+.viewer-body * {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
 }
 
 .viewer-note {

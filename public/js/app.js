@@ -1,7 +1,7 @@
 // 아르센 우편함 v2 메인 앱 컨트롤러 (화면 1~9 라우팅 · 폴링 · 보안 수칙 통합)
 
-import { apiRequest, isAuthRefusal } from "./api.js?v=2.5.10";
-import { applyChatPreferences, notifyAssistantReply, openChatSettings, shouldSubmitMessage } from "./chat-settings.js?v=2.5.10";
+import { apiRequest, isAuthRefusal } from "./api.js?v=2.5.11";
+import { applyChatPreferences, notifyAssistantReply, openChatSettings, shouldSubmitMessage } from "./chat-settings.js?v=2.5.11";
 import {
   BRAND_NAME,
   HERO_TAGLINE,
@@ -16,7 +16,7 @@ import {
   errorMessage,
   kindMeta,
   validateMessageInput,
-} from "./constants.js?v=2.5.10";
+} from "./constants.js?v=2.5.11";
 import {
   buildAvatar,
   buildHeroIllustration,
@@ -35,7 +35,7 @@ import {
   isLongMessage,
   nowSeconds,
   refreshLiveCheckNodes,
-} from "./dom.js?v=2.5.10";
+} from "./dom.js?v=2.5.11";
 import {
   clearRoomKey,
   clearSpaceKey,
@@ -49,7 +49,7 @@ import {
   setRoomRemember,
   setSpaceKey,
   setSpaceRemember,
-} from "./keystore.js?v=2.5.10";
+} from "./keystore.js?v=2.5.11";
 import {
   createSheetManager,
   makeTwoStepButton,
@@ -61,18 +61,18 @@ import {
   openRoomCreateSheet,
   openRoomManageSheet,
   serverParticipantStatus,
-} from "./sheets.js?v=2.5.10&history=2&maintenance=1";
-import { PARTICIPANT_FILTERS, participantNotes, participantRole, participantRoleLabel } from "./participant-avatar.js?v=2.5.10";
-import { initTheme } from "./theme.js?v=2.5.10";
-import { createImagePicker, createImageViewer, formatImageBytes, postImage } from "./images.js?v=2.5.10";
-import { createMentionPicker } from "./mention.js?v=2.5.10";
+} from "./sheets.js?v=2.5.11&history=2&maintenance=1";
+import { PARTICIPANT_FILTERS, participantNotes, participantRole, participantRoleLabel } from "./participant-avatar.js?v=2.5.11";
+import { initTheme } from "./theme.js?v=2.5.11";
+import { createImagePicker, createImageViewer, formatImageBytes, postImage } from "./images.js?v=2.5.11";
+import { createMentionPicker } from "./mention.js?v=2.5.11";
 import {
   announceNewMessages,
   buildMicButton,
   buildVoiceStatusBar,
   buildVoiceToggleButton,
   stopVoiceSession,
-} from "./voice.js?v=2.5.10";
+} from "./voice.js?v=2.5.11";
 
 initTheme();
 initViewportHeight();
@@ -481,6 +481,16 @@ function openMessageMenu(items, trigger = null) {
   };
   document.addEventListener("click", onClickCapture, true);
 
+  /* ---- 글자 선택 차단 ----
+     꾹 누른 손가락이 아직 화면에 닿은 채 카드가 뜨면, 안드로이드 크롬이 카드 안의 '삭제' 글자를
+     골라 복사·모두 선택·웹 검색·공유 툴바를 띄웠다. 카드·딤 안에서는 선택 시작과 길게 누르기
+     메뉴를 아예 막고, 이미 잡힌 선택은 지운다(카드가 떠 있는 동안은 선택할 글자가 없다). */
+  const blockSelection = (e) => e.preventDefault();
+  for (const node of [backdrop, card]) {
+    node.addEventListener("selectstart", blockSelection);
+    node.addEventListener("contextmenu", blockSelection);
+  }
+
   const buttons = items.map(({ label, iconName, danger, run }) =>
     el(
       "button",
@@ -513,10 +523,13 @@ function openMessageMenu(items, trigger = null) {
      처음 붙인 프레임은 opacity 0·scale(0.92)로 두고, 다음 프레임에서 .is-open을 붙여
      transform·opacity만 트랜지션한다(레이아웃을 건드리지 않아 끊김이 없다). */
   const openNow = () => backdrop.classList.add("is-open");
+  let selectionFrame = 0;
   const openFrame = window.requestAnimationFrame(() => {
     // 시작값이 실제로 적용되도록 한 번 읽고 나서 연다.
     void backdrop.offsetHeight;
     openNow();
+    // 카드가 실제로 그려진 다음 프레임에도 OS가 잡고 있던 선택을 한 번 더 지워 0으로 만든다.
+    selectionFrame = window.requestAnimationFrame(() => window.getSelection()?.removeAllRanges());
   });
   // 화면이 잠깐 가려져 rAF가 늦어도 메뉴가 안 보이는 채로 남지 않게 하는 안전장치
   const openFallback = window.setTimeout(openNow, MENU_OPEN_ANIM_MS * 2);
@@ -539,6 +552,7 @@ function openMessageMenu(items, trigger = null) {
     document.removeEventListener("click", onClickCapture, true);
     stopWatchingRelease();
     window.cancelAnimationFrame(openFrame);
+    window.cancelAnimationFrame(selectionFrame);
     window.clearTimeout(openFallback);
     backdrop.remove();
     if (previousFocus && typeof previousFocus.focus === "function" && document.contains(previousFocus))
