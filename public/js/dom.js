@@ -7,8 +7,8 @@ import {
   SENSITIVE_PATTERN,
   kindMeta,
   resolveIntervalMinutes,
-} from "./constants.js?v=2.3.0";
-import { applyTheme, getThemeMode, onThemeChange } from "./theme.js?v=2.3.0";
+} from "./constants.js?v=2.4.1";
+import { applyTheme, getThemeMode, onThemeChange } from "./theme.js?v=2.4.1";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -282,7 +282,7 @@ export function buildThemeSelector(labelPrefix = "테마 선택") {
   return group;
 }
 
-/** 아바타 원: 10종 동화풍 일러스트(/assets/assistants/<id>.webp) + 사람/기타 전용 SVG 아이콘 */
+/** 아바타 원: 10종 AI 서비스 공식 로고(/assets/assistants/<id>.webp) + 사람/기타 전용 SVG 아이콘 */
 export function buildAvatar(name, kindKey = "other", sizeClass = "", profile = null) {
   const meta = kindMeta({
     kind: kindKey === "human" ? "human" : "assistant",

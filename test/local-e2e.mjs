@@ -123,7 +123,7 @@ try {
     assert.equal(response.status, status, method + " " + path);
     return response.json();
   }
-  const release = "?v=2.3.0";
+  const release = "?v=2.4.1";
   const appEntry = "/js/app.js" + release + "&history=2&maintenance=1";
   for (const path of ["/", "/app", "/app/", "/app/legacy/", "/r/legacy/", "/r/legacy", "/help.html"]) {
     const r = await fetch(base + path, { redirect: "manual" });
