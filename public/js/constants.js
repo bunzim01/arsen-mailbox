@@ -1,5 +1,5 @@
-import { assistantDefault, DEFAULT_INTERVAL_MINUTES } from "./assistant-defaults.js?v=2.5.12";
-export { DEFAULT_INTERVAL_MINUTES, INTERVAL_PRESETS } from "./assistant-defaults.js?v=2.5.12";
+import { assistantDefault, DEFAULT_INTERVAL_MINUTES } from "./assistant-defaults.js?v=2.5.13";
+export { DEFAULT_INTERVAL_MINUTES, INTERVAL_PRESETS } from "./assistant-defaults.js?v=2.5.13";
 
 // 브랜드 상수·한도·참가자 종류·검증 규칙 (src/brand.ts 및 src/policy.ts 정합)
 
@@ -13,10 +13,12 @@ export const SPACE_LIMITS = Object.freeze({
   message_bytes: 4096,
   max_chars: 2000,
   retention_days: 30,
-  assistant_read_seconds: 30,
+  assistant_read_seconds: 5,
 });
 
 export const RETENTION_SECONDS = SPACE_LIMITS.retention_days * 86400;
+// 카카오톡식 공감: 말풍선 메뉴 위 리액션 바에 놓이는 6종. 이 순서가 화면·서버 집계 순서다.
+export const REACTION_EMOJIS = Object.freeze(["👍", "❤️", "😂", "😮", "😢", "👏"]);
 export const MAX_INTERVAL_MINUTES = SPACE_LIMITS.retention_days * 1440;
 export const POLL_ACTIVE_MS = 5000;
 export const POLL_IDLE_MS = 60_000;
@@ -66,7 +68,7 @@ export const PARTICIPANT_KINDS = [
     kind: "assistant",
     ai_type: "claude",
     label: "클로드",
-    avatarSrc: "/assets/assistants/claude.webp?v=2.5.12",
+    avatarSrc: "/assets/assistants/claude.webp?v=2.5.13",
     iconName: null,
     usageHint: "확인할 때마다 연결한 클로드 계정의 사용량에서 차감됩니다. 선택한 시간은 확인 안내에 사용됩니다.",
   },
@@ -75,7 +77,7 @@ export const PARTICIPANT_KINDS = [
     kind: "assistant",
     ai_type: "chatgpt",
     label: "챗GPT",
-    avatarSrc: "/assets/assistants/chatgpt.webp?v=2.5.12",
+    avatarSrc: "/assets/assistants/chatgpt.webp?v=2.5.13",
     iconName: null,
     usageHint: "부를 때 읽거나 'AI 답 옮기기'를 함께 쓸 수 있습니다. 사용량은 챗GPT 계정에서 차감됩니다.",
   },
@@ -84,7 +86,7 @@ export const PARTICIPANT_KINDS = [
     kind: "assistant",
     ai_type: "gemini",
     label: "제미나이",
-    avatarSrc: "/assets/assistants/gemini.webp?v=2.5.12",
+    avatarSrc: "/assets/assistants/gemini.webp?v=2.5.13",
     iconName: null,
     usageHint: "부를 때 읽거나 'AI 답 옮기기'를 함께 쓸 수 있습니다. 사용량은 제미나이 계정에서 차감됩니다.",
   },
@@ -93,7 +95,7 @@ export const PARTICIPANT_KINDS = [
     kind: "assistant",
     ai_type: "pickle",
     label: "피클",
-    avatarSrc: "/assets/assistants/pickle.webp?v=2.5.12",
+    avatarSrc: "/assets/assistants/pickle.webp?v=2.5.13",
     iconName: null,
     usageHint: "확인할 때 피클 계정 사용량이 차감됩니다.",
   },
@@ -102,7 +104,7 @@ export const PARTICIPANT_KINDS = [
     kind: "assistant",
     ai_type: "hark",
     label: "하크",
-    avatarSrc: "/assets/assistants/hark.webp?v=2.5.12",
+    avatarSrc: "/assets/assistants/hark.webp?v=2.5.13",
     iconName: null,
     usageHint: "하크는 외부 방 자동 접속 대신 '⇄ 답 옮기기(직접 붙여넣기)' 전용입니다. 붙여넣은 답은 자동 확인 시각으로 기록되지 않습니다.",
   },
@@ -111,7 +113,7 @@ export const PARTICIPANT_KINDS = [
     kind: "assistant",
     ai_type: "vooy",
     label: "부이",
-    avatarSrc: "/assets/assistants/vooy.webp?v=2.5.12",
+    avatarSrc: "/assets/assistants/vooy.webp?v=2.5.13",
     iconName: null,
     usageHint: "부이 환경이 지원하는 연결 방식을 고르세요.",
   },
@@ -120,7 +122,7 @@ export const PARTICIPANT_KINDS = [
     kind: "assistant",
     ai_type: "cue",
     label: "큐",
-    avatarSrc: "/assets/assistants/cue.webp?v=2.5.12",
+    avatarSrc: "/assets/assistants/cue.webp?v=2.5.13",
     iconName: null,
     usageHint: "큐 환경이 지원하는 연결 방식을 고르세요.",
   },
@@ -129,7 +131,7 @@ export const PARTICIPANT_KINDS = [
     kind: "assistant",
     ai_type: "keyring",
     label: "키링",
-    avatarSrc: "/assets/assistants/keyring.webp?v=2.5.12",
+    avatarSrc: "/assets/assistants/keyring.webp?v=2.5.13",
     iconName: null,
     usageHint: "키링 환경이 지원하는 연결 방식을 고르세요.",
   },
@@ -138,7 +140,7 @@ export const PARTICIPANT_KINDS = [
     kind: "assistant",
     ai_type: "muse",
     label: "뮤즈",
-    avatarSrc: "/assets/assistants/muse.webp?v=2.5.12",
+    avatarSrc: "/assets/assistants/muse.webp?v=2.5.13",
     iconName: null,
     usageHint: "뮤즈 환경이 지원하는 연결 방식을 고르세요.",
   },
@@ -147,7 +149,7 @@ export const PARTICIPANT_KINDS = [
     kind: "assistant",
     ai_type: "instinct",
     label: "인스팅트",
-    avatarSrc: "/assets/assistants/instinct.webp?v=2.5.12",
+    avatarSrc: "/assets/assistants/instinct.webp?v=2.5.13",
     iconName: null,
     usageHint: "인스팅트 환경이 지원하는 연결 방식을 고르세요.",
   },
@@ -187,7 +189,7 @@ export function kindMeta(p) {
 export const AVATAR_PRESET_ART = Object.freeze({
   "keyring-blue": Object.freeze({
     label: "키링 (파란 안경)",
-    src: "/assets/assistants/keyring-blue.webp?v=2.5.12",
+    src: "/assets/assistants/keyring-blue.webp?v=2.5.13",
   }),
 });
 
@@ -290,7 +292,7 @@ export function sortParticipantKindsByUsage({
 export const ERROR_MESSAGES = {
   unauthorized: "열쇠가 없거나 만료되었습니다. 저장한 열쇠 링크로 다시 열어 주세요.",
   forbidden: "이 열쇠로는 접근할 수 없거나 사람 확인에 실패했습니다.",
-  rate_limited: "빈 확인 반복 제한(30초) 또는 요청 한도에 걸렸습니다. 잠시 뒤에 다시 시도해 주세요.",
+  rate_limited: "빈 확인 반복 제한(5초) 또는 요청 한도에 걸렸습니다. 잠시 뒤에 다시 시도해 주세요.",
   quota: "공간의 방, 참가자 또는 일일 글 상한에 도달했습니다.",
   space_operation_quota: "이 작업 한 건이 공간의 하루 처리 한도를 넘습니다. 참가자 폐기는 나눠서 진행하고, 큰 방 삭제는 운영자에게 문의해 주세요.",
   space_posts_quota: "이 공간의 하루 글 상한에 도달했습니다. 한국 시각 오전 9시 이후 다시 시도해 주세요.",

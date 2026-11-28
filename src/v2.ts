@@ -11,6 +11,7 @@ import {
   newId,
   newKey,
   nowSeconds,
+  rateHit,
   readBody,
   readWithTicket,
   SECURITY_HEADERS,
@@ -35,8 +36,9 @@ import { CLOSED_ROOM_OWNER, historyStart, retentionCutoff, retentionGuard } from
 import { rejectRecentlyDenied, rememberDenied } from "./auth-window";
 import { avatarFields, readAvatars } from "./avatars";
 import { requireSql, refusal } from "./transaction";
-import { spaceLimit, spaceRateError, spaceReadHeadroom, takeParticipantRead, takeSpaceLimit, type SpaceReadUsage } from "./traffic";
+import { spaceLimit, spaceRateError, spaceReadHeadroom, takeParticipantRead, takeSpaceLimit, minute, type SpaceReadUsage } from "./traffic";
 import { imageUsageArgs, imageUsageLimits, imageUsageSql, imageUploadsOn, loadImage } from "./images";
+import { reactionGeneration, reactionValue, readReactions } from "./reactions";
 
 export async function serveAsset(request: Request, env: Env, url: URL) {
   // Credentials belong only on the API. Never forward headers, search or fragments to asset storage.
@@ -199,6 +201,11 @@ async function messages(request: Request, env: Env, url: URL, room: string, body
         (latest !== null && before !== null)) throw new Refused("since_invalid");
     const boundary = latest === "1" ? Number.MAX_SAFE_INTEGER : before === null ? undefined : Number(before);
     const [page, more, , questions, turns, next, previous] = await readWithTicket(env, who, sinceOf(url), false, boundary);
+    // 이번 쪽지의 공감 + 공감이 하나라도 바뀌면 달라지는 지문(화면은 지문이 달라졌을 때만 다시 받는다).
+    const [reactions, generation] = await Promise.all([
+      readReactions(env.DB, room, page.map((m) => m.id), who.id),
+      reactionGeneration(env.DB, room),
+    ]);
     return json({
       room: { id: room, name: who.room_name, image_revision: who.image_revision },
       retention_days: who.retention_days,
@@ -213,9 +220,11 @@ async function messages(request: Request, env: Env, url: URL, room: string, body
       ...(boundary !== undefined ? { previous } : {}),
       questions,
       relay_turns: turns,
+      reaction_generation: generation,
       messages: page.map(({ body, ...m }) => ({
         ...m,
         text: body,
+        reactions: reactions.get(m.id) ?? [],
         relay_label: m.relayed_for ? "사용자가 대신 올림" : null,
       })),
     });
@@ -278,6 +287,71 @@ async function deleteMessage(request: Request, env: Env, room: string, messageId
   ]).catch(e => spaceRateError(db, who.space_id!, now, e));
   if (!results[removeIndex].results.length) throw new Refused("not_found");
   return json({ deleted: true, id });
+}
+
+/** 한 글에 대한 내 공감을 정한다. emoji를 비우면 취소, 같은 이모지를 다시 보내면 토글 취소,
+ * 다른 이모지를 보내면 교체다. 공간 열쇠(방장)·참가자 열쇠 모두 같은 규칙을 쓴다. */
+export async function setReaction(
+  env: Env, who: Participant, room: string, rawId: unknown, rawEmoji: unknown, space?: Space,
+) {
+  const db = env.DB;
+  const now = nowSeconds();
+  const id = imageMessageId(typeof rawId === "number" ? String(rawId) : typeof rawId === "string" ? rawId : "");
+  const emoji = reactionValue(rawEmoji);
+  // 보관 기간이 지난 글(화면에서도 사라진 글)에는 공감을 남길 수 없다.
+  const target = await db.prepare("SELECT 1 AS live FROM messages WHERE id=? AND room_id=? AND created_at>?")
+    .bind(id, room, retentionCutoff(who.retention_days, now)).first<{ live: number }>();
+  if (!target) throw new Refused("not_found");
+  const current = await db
+    .prepare("SELECT emoji FROM message_reactions WHERE room_id=? AND message_id=? AND participant_id=?")
+    .bind(room, id, who.id)
+    .first<{ emoji: string }>();
+  const remove = emoji === null || current?.emoji === emoji;
+  const scope = spaceLimit(db, who.space_id!, now, Boolean(who.space_guard), remove ? 6 : 10, STOP_MUTATIONS,
+    spaceDailyWriteLimit(env.SPACE_DAILY_WRITE_LIMIT));
+  const statements = [
+    space?.guard ?? guestRoomGuard(db, who),
+    retentionGuard(db, who.space_id!, who.retention_days, who.retention_rev),
+    ...scope.guards,
+    ...scope.updates,
+  ];
+  // 참가자 열쇠는 공감 남기기·지우기를 분당 20회까지 한다(공간 열쇠는 위의 분당 한도가 맡는다).
+  if (!who.space_guard) {
+    statements.push(requireSql(db, "rate_limited", dayCount + "<?", "react", who.id, minute(now), LIMITS.react[0]));
+    statements.push(rateHit(env, "react", who.id, now));
+  }
+  statements.push(
+    remove
+      ? db.prepare("DELETE FROM message_reactions WHERE room_id=? AND message_id=? AND participant_id=?")
+        .bind(room, id, who.id)
+      : db.prepare("INSERT INTO message_reactions(room_id,message_id,participant_id,emoji,created_at) VALUES(?,?,?,?,?)" +
+        " ON CONFLICT(room_id,message_id,participant_id)" +
+        " DO UPDATE SET emoji=excluded.emoji,created_at=excluded.created_at")
+        .bind(room, id, who.id, emoji, new Date(now * 1000).toISOString()),
+  );
+  await db.batch(statements).catch(e => spaceRateError(db, who.space_id!, now, e));
+  // 화면과 안내는 저장된 결과를 그대로 다시 읽어 쓴다(낙관적 화면과 어긋나면 서버 값이 이긴다).
+  const rows = (await readReactions(db, room, [id], who.id)).get(id) ?? [];
+  return { message_id: id, mine: rows.find((row) => row.mine)?.emoji ?? null, reactions: rows };
+}
+
+/** 공감 칩 새로고침용: 글 번호 묶음(없으면 최근 200글)의 공감 현재 값. */
+async function reactionSnapshot(
+  db: D1Database, guards: D1PreparedStatement[], room: string, url: URL, me: string,
+) {
+  const raw = (url.searchParams.get("ids") ?? "").trim();
+  const parts = raw ? raw.split(",").map((part) => part.trim()) : [];
+  if (parts.length > 400 || parts.some((part) => !/^[1-9]\d{0,15}$/.test(part))) throw new Refused("invalid");
+  await db.batch(guards);
+  const ids = parts.length
+    ? parts.map(Number)
+    : (await db.prepare("SELECT DISTINCT message_id FROM message_reactions WHERE room_id=? ORDER BY message_id DESC LIMIT 200")
+      .bind(room).all<{ message_id: number }>()).results.map((row) => row.message_id);
+  const grouped = await readReactions(db, room, ids, me);
+  return json({
+    generation: await reactionGeneration(db, room),
+    reactions: [...grouped].flatMap(([message_id, rows]) => rows.map((row) => ({ message_id, ...row }))),
+  });
 }
 
 async function mySpace(env: Env, space: Space, action: string, method: string, body: Body) {
@@ -663,6 +737,9 @@ export async function api(request: Request, env: Env, url: URL) {
   const imageUpload = root === "rooms" && !!room && part === "image" && !tail.length && method === "POST";
   const imageDownload = root === "rooms" && !!room && part === "image" && tail.length === 1 && method === "GET";
   const messageDelete = root === "rooms" && !!room && part === "messages" && tail.length === 1 && method === "DELETE";
+  const messageReact = root === "rooms" && !!room && part === "messages" && tail.length === 2 && tail[1] === "react" &&
+    method === "POST";
+  const reactionSnapshotRoute = root === "rooms" && !!room && part === "reactions" && !tail.length && method === "GET";
   const body = imageUpload || ["GET", "HEAD"].includes(method) ? {} : await readBody(request);
   if ("k" in body || "key" in body) throw new Refused("invalid");
   if (["spaces", "spaces/recover"].includes(action) && method === "POST") {
@@ -679,8 +756,8 @@ export async function api(request: Request, env: Env, url: URL) {
   const roomList = action === "rooms" && method === "GET";
   const exportRoute = root === "rooms" && room && part === "export" && method === "GET" && !tail.length;
   const rosterRoute = root === "rooms" && room && part === "participants" && method === "GET" && !tail.length;
-  const readCost = exportRoute ? EXPORT_READ_COST : rosterRoute || imageDownload ? 3 : 2;
-  const space = bearer ? await spaceCredential(request, env, revoke, messageRoute || imageUpload || bulkWrite || roomList, readCost) : undefined;
+  const readCost = exportRoute ? EXPORT_READ_COST : rosterRoute || imageDownload || reactionSnapshotRoute ? 3 : 2;
+  const space = bearer ? await spaceCredential(request, env, revoke, messageRoute || imageUpload || bulkWrite || roomList || messageReact, readCost) : undefined;
   if (imageUpload) {
     const relay = request.headers.get("x-mailbox-relayed-for");
     return uploadImage(request, env, url, await messageActor(request, env, room, space), relay);
@@ -698,8 +775,12 @@ export async function api(request: Request, env: Env, url: URL) {
   }
   if (messageRoute)
     return messages(request, env, url, room, body, space);
+  if (messageReact) {
+    const who = await messageActor(request, env, room, space);
+    return json(await setReaction(env, who, room, tail[0], body.emoji, space));
+  }
   if (messageDelete) return deleteMessage(request, env, room, tail[0], space);
-  if (!space && memberKey && root === "rooms" && room && ["export", "avatars", "participants"].includes(part) &&
+  if (!space && memberKey && root === "rooms" && room && ["export", "avatars", "participants", "reactions"].includes(part) &&
       method === "GET" && !tail.length) {
     const who = await authenticate(env, request, room, request.headers.get("x-mailbox-key"), "read", false, readCost);
     if (!who.space_id || who.kind !== "human") throw new Refused("forbidden");
@@ -707,6 +788,7 @@ export async function api(request: Request, env: Env, url: URL) {
     const guards = [guestRoomGuard(db, who)];
     if (part === "export") return json(await roomExport(db, guards, room, url, who.space_id, who.retention_days, who.retention_rev));
     if (part === "avatars") return json(await readAvatars(db, guards, room, url));
+    if (part === "reactions") return reactionSnapshot(db, guards, room, url, who.id);
     const [, roster] = await db.batch([...guards, db.prepare(
       "SELECT id AS participant_id,name,kind,ai_type,is_owner,avatar_preset,avatar_rev,device_label,role_note FROM participants" +
         " WHERE room_id=? AND revoked=0 ORDER BY is_owner DESC,created_at,rowid",
@@ -726,6 +808,8 @@ export async function api(request: Request, env: Env, url: URL) {
     return json(await roomExport(db, guards, room, url, space.id, space.retentionDays, space.retentionRev));
   }
   if (part === "avatars" && method === "GET" && !tail.length) return json(await readAvatars(db, guards, room, url));
+  if (part === "reactions" && method === "GET" && !tail.length)
+    return reactionSnapshot(db, guards, room, url, (await messageActor(request, env, room, space)).id);
   if (part === "image" && method === "DELETE" && tail.length === 1) {
     const id = imageMessageId(tail[0]);
     const results = await db.batch([...guards, db.prepare(

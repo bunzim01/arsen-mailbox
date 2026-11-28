@@ -6,7 +6,7 @@ export const SPACE_LIMITS = {
   message_chars: 2000,
   message_bytes: 4096,
   retention_days: 30,
-  assistant_read_seconds: 30,
+  assistant_read_seconds: 5,
   signups_per_ip_day: 3,
   d1_writes_per_day: 100_000,
   signup_stop_writes: 60_000,

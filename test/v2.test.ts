@@ -38,6 +38,8 @@ type Reply = {
   id: number;
   questions: QuestionState[];
   relay_turns: RelayTurn[];
+  reactions?: { message_id: number; emoji: string; count: number; names: string[]; mine: boolean }[];
+  generation?: string;
   room_limit: number;
   participant_limit: number;
   retention_days: number | null;
@@ -75,7 +77,10 @@ type Reply = {
     relayed_for: string | null;
     relay_label: string | null;
     reply_to: number | null;
+    reactions?: { emoji: string; count: number; names: string[]; mine: boolean }[];
   }[];
+  reaction_generation?: string;
+  reaction_growth?: string;
 };
 function call(path: string, method = "GET", key?: string, body?: unknown, bindings: Env = local) {
   const headers: Record<string, string> = { "content-type": "application/json" };
@@ -433,12 +438,13 @@ describe("rooms, participants and messages", () => {
     await denied(call(`${path}?since=${second.id}`, "GET", a.key), 429, "rate_limited");
     const next = await ok(call(`${path}?since=${first.id}`, "GET", a.key));
     expect(next.messages.map((m) => m.text)).toEqual(["방장이 쓴 다음 글"]);
-    await db.prepare("UPDATE participants SET last_read_at=unixepoch()-12,read_guard_at=unixepoch()-12 WHERE id=?").bind(a.participant_id).run();
+    // 읽기 쿨다운은 5초(brand.ts assistant_read_seconds)로 줄었다: 2초 지난 시점이면 아직 쿨다운 안이다.
+    await db.prepare("UPDATE participants SET last_read_at=unixepoch()-2,read_guard_at=unixepoch()-2 WHERE id=?").bind(a.participant_id).run();
     const empty = await call(plainPath, "GET", a.key);
     expect(empty.status).toBe(429);
     const wait = Number(empty.headers.get("retry-after"));
-    expect(wait).toBeGreaterThan(15);
-    expect(wait).toBeLessThanOrEqual(18);
+    expect(wait).toBeGreaterThanOrEqual(1);
+    expect(wait).toBeLessThanOrEqual(3);
     expect(await empty.json<Reply>()).toMatchObject({ error: "rate_limited", retry_after: wait });
     const count = await db.prepare("SELECT read_count AS total FROM participants WHERE id=?")
       .bind(a.participant_id).first("total");
@@ -447,7 +453,7 @@ describe("rooms, participants and messages", () => {
     expect((await (await call(plainPath, "GET", a.key)).text()).includes("# 새 글: 0개")).toBe(true);
     await denied(call(path, "GET", a.key), 429, "rate_limited");
     expect(a.connection_text.includes("사용자가 직접 확인을 요청하면")).toBe(true);
-    expect(a.connection_text.includes("평소 최소 30초마다")).toBe(true);
+    expect(a.connection_text.includes("평소 최소 5초마다")).toBe(true);
     expect(a.connection_text.includes("5분 이상의 간격을 권장")).toBe(true);
     expect(a.connection_text.includes("Retry-After")).toBe(true);
   });
@@ -703,7 +709,7 @@ describe("rooms, participants and messages", () => {
       .bind(legacyFresh.participant_id)
       .run();
     await db
-      .prepare("UPDATE participants SET interval_minutes=NULL,first_read_at=unixepoch()-10,last_read_at=unixepoch()-5,cooldown_armed=1 WHERE id=?")
+      .prepare("UPDATE participants SET interval_minutes=NULL,first_read_at=unixepoch()-10,last_read_at=unixepoch()-2,read_guard_at=unixepoch()-2,cooldown_armed=1 WHERE id=?")
       .bind(legacySeen.participant_id)
       .run();
 
@@ -1862,5 +1868,134 @@ describe("v2.2 scoped conversations", () => {
     };
     await denied(call(p, "GET", owner.key, undefined, { ...local, DB: racingDb }), 409, "policy_changed");
     expect((await ok(call(p, "GET", owner.key))).messages).toEqual([]);
+  });
+});
+
+describe("v2.5.13 message reactions", () => {
+  const pathOf = (id: string) => "/api/rooms/" + id;
+  const reactOf = (room: string, id: number) => pathOf(room) + "/messages/" + id + "/react";
+  /** 인증 경로(/r/...)는 평문 응답을 쓴다. */
+  const plainAnswer = async (path: string, method = "GET") => {
+    const r = await call(path, method);
+    return { status: r.status, body: await r.text() };
+  };
+
+  it("keeps one emoji per participant: toggles the same one off, replaces with another, clears on empty", async () => {
+    const owner = await ok(signup());
+    const r = await room(owner.key);
+    const p = pathOf(r.room_id) + "/messages";
+    const me = await member(r.room_id, owner.key, "사람", "human");
+    const msg = await ok(call(p, "POST", me.key, { text: "공감 받을 글" }));
+    const listed = async (key: string) => (await ok(call(p + "?since=0", "GET", key))).messages
+      .find((m) => m.id === msg.id)!.reactions ?? [];
+
+    expect(await listed(owner.key)).toEqual([]);
+    expect((await ok(call(reactOf(r.room_id, msg.id), "POST", me.key, { emoji: "👍" }))).reactions)
+      .toEqual([{ emoji: "👍", count: 1, names: ["사람"], mine: true }]);
+    // 방장(공간 열쇠)은 자기 자리로 같은 글에 다른 이모지를 남긴다.
+    await ok(call(reactOf(r.room_id, msg.id), "POST", owner.key, { emoji: "❤️" }));
+    expect(await listed(owner.key)).toEqual([
+      { emoji: "👍", count: 1, names: ["사람"], mine: false },
+      { emoji: "❤️", count: 1, names: ["공간 주인"], mine: true },
+    ]);
+    expect(await listed(me.key)).toEqual([
+      { emoji: "👍", count: 1, names: ["사람"], mine: true },
+      { emoji: "❤️", count: 1, names: ["공간 주인"], mine: false },
+    ]);
+    // 같은 이모지를 다시 보내면 내 공감만 사라진다.
+    expect((await ok(call(reactOf(r.room_id, msg.id), "POST", me.key, { emoji: "👍" }))).reactions)
+      .toEqual([{ emoji: "❤️", count: 1, names: ["공간 주인"], mine: false }]);
+    // 다른 이모지는 교체(행 하나 유지). 표시 순서는 리액션 바 순서(👍 ❤️ 😂 😮 😢 👏)를 따른다.
+    expect((await ok(call(reactOf(r.room_id, msg.id), "POST", me.key, { emoji: "😂" }))).reactions)
+      .toEqual([
+        { emoji: "❤️", count: 1, names: ["공간 주인"], mine: false },
+        { emoji: "😂", count: 1, names: ["사람"], mine: true },
+      ]);
+    expect(await db.prepare("SELECT count(*) AS n FROM message_reactions WHERE message_id=?").bind(msg.id).first("n")).toBe(2);
+    // ❤ 표기는 ❤️로 모은다(같은 이모지로 취급)
+    expect((await ok(call(reactOf(r.room_id, msg.id), "POST", owner.key, { emoji: "❤" }))).reactions)
+      .toEqual([{ emoji: "😂", count: 1, names: ["사람"], mine: false }]);
+    // 빈 값은 취소
+    expect((await ok(call(reactOf(r.room_id, msg.id), "POST", me.key, { emoji: "" }))).reactions).toEqual([]);
+    expect(await db.prepare("SELECT count(*) AS n FROM message_reactions WHERE message_id=?").bind(msg.id).first("n")).toBe(0);
+  });
+
+  it("reacts from the GET-only assistant route by address or header and reports it in the read text", async () => {
+    const owner = await ok(signup());
+    const r = await room(owner.key);
+    const p = pathOf(r.room_id) + "/messages";
+    const me = await member(r.room_id, owner.key, "사람", "human");
+    const aide = await member(r.room_id, owner.key, "피클", "assistant", "get");
+    const msg = await ok(call(p, "POST", me.key, { text: "피클아 이 글 봐" }));
+    const k = encodeURIComponent(aide.key);
+    const address = await plainAnswer(`/r/${r.room_id}/react?k=${k}&id=${msg.id}&emoji=${encodeURIComponent("👏")}`);
+    expect(address.status).toBe(200);
+    expect(address.body).toContain(`ok: #${msg.id} emoji=👏`);
+    // 헤더 방식 비서도 같은 주소로 남기고 지울 수 있다.
+    const second = await member(r.room_id, owner.key, "클로드", "assistant", "header");
+    const posted = await ok(call(`/r/${r.room_id}/react`, "POST", second.key, { id: msg.id, emoji: "😮" }));
+    expect((posted.reactions ?? []).map((row) => row.emoji)).toEqual(["😮", "👏"]);
+    // 평문 읽기에는 글마다 공감 줄이 붙는다(본문 줄과 구분되는 대괄호 표시).
+    const read = await plainAnswer(`/r/${r.room_id}/read?k=${k}`);
+    expect(read.body).toContain(`[공감 😮1 👏1 (클로드,피클)]`);
+    const cleared = await plainAnswer(`/r/${r.room_id}/react?k=${k}&id=${msg.id}&emoji=`);
+    expect(cleared.body).toContain("emoji=none");
+    expect((await ok(call(p + "?since=0", "GET", owner.key))).messages[0].reactions)
+      .toEqual([{ emoji: "😮", count: 1, names: ["클로드"], mine: false }]);
+  });
+
+  it("refuses other emoji, missing or foreign messages, expired text and strangers", async () => {
+    const owner = await ok(signup());
+    const otherSpace = await ok(signup());
+    const r = await room(owner.key);
+    const p = pathOf(r.room_id) + "/messages";
+    const me = await member(r.room_id, owner.key, "사람", "human");
+    const msg = await ok(call(p, "POST", me.key, { text: "지킬 글" }));
+    await denied(call(reactOf(r.room_id, msg.id), "POST", me.key, { emoji: "🍕" }), 400, "invalid");
+    await denied(call(reactOf(r.room_id, msg.id), "POST", me.key, { emoji: 1 }), 400, "invalid");
+    // 이모지를 비우면(또는 보내지 않으면) 내 공감을 지운다.
+    expect((await ok(call(reactOf(r.room_id, msg.id), "POST", me.key, {}))).reactions).toEqual([]);
+    await denied(call(reactOf(r.room_id, 999999), "POST", me.key, { emoji: "👍" }), 404, "not_found");
+    await denied(call(reactOf(r.room_id, msg.id), "POST", undefined, { emoji: "👍" }), 401, "unauthorized");
+    const outsider = await member((await room(otherSpace.key)).room_id, otherSpace.key, "남의 방 사람", "human");
+    await denied(call(reactOf(r.room_id, msg.id), "POST", outsider.key, { emoji: "👍" }), 403, "forbidden");
+    await denied(call(reactOf(r.room_id, msg.id), "POST", otherSpace.key, { emoji: "👍" }), 404, "not_found");
+    // 보관 기간이 지난 글에는 남길 수 없다.
+    await db.prepare("UPDATE messages SET created_at=unixepoch()-40*86400 WHERE id=?").bind(msg.id).run();
+    await denied(call(reactOf(r.room_id, msg.id), "POST", me.key, { emoji: "👍" }), 404, "not_found");
+    expect(await db.prepare("SELECT count(*) AS n FROM message_reactions").first("n")).toBe(0);
+  });
+
+  it("reports a generation for cheap refresh and serves snapshots to both credentials", async () => {
+    const owner = await ok(signup());
+    const r = await room(owner.key);
+    const p = pathOf(r.room_id) + "/messages";
+    const me = await member(r.room_id, owner.key, "사람", "human");
+    const msg = await ok(call(p, "POST", me.key, { text: "새로고침 확인" }));
+    const before = (await ok(call(p + "?since=0", "GET", owner.key))).reaction_generation;
+    await ok(call(reactOf(r.room_id, msg.id), "POST", me.key, { emoji: "👍" }));
+    const after = (await ok(call(p + "?since=0", "GET", owner.key))).reaction_generation;
+    expect(after).not.toBe(before);
+    // 지문은 같은 상태에서 그대로다.
+    expect((await ok(call(p + "?since=0", "GET", owner.key))).reaction_generation).toBe(after);
+    const ids = pathOf(r.room_id) + "/reactions?ids=" + msg.id;
+    expect((await ok(call(ids, "GET", owner.key))).reactions)
+      .toEqual([{ message_id: msg.id, emoji: "👍", count: 1, names: ["사람"], mine: false }]);
+    expect((await ok(call(ids, "GET", me.key))).reactions?.[0]?.mine).toBe(true);
+    expect((await ok(call(pathOf(r.room_id) + "/reactions", "GET", owner.key))).reactions).toHaveLength(1);
+    await denied(call(ids + ",abc", "GET", owner.key), 400, "invalid");
+    await denied(call(ids, "GET", undefined), 401, "unauthorized");
+  });
+
+  it("removes a deleted message's reactions with it", async () => {
+    const owner = await ok(signup());
+    const r = await room(owner.key);
+    const p = pathOf(r.room_id) + "/messages";
+    const me = await member(r.room_id, owner.key, "사람", "human");
+    const msg = await ok(call(p, "POST", me.key, { text: "곧 지울 글" }));
+    await ok(call(reactOf(r.room_id, msg.id), "POST", me.key, { emoji: "👍" }));
+    expect(await db.prepare("SELECT count(*) AS n FROM message_reactions WHERE message_id=?").bind(msg.id).first("n")).toBe(1);
+    await ok(call(p + "/" + msg.id, "DELETE", owner.key));
+    expect(await db.prepare("SELECT count(*) AS n FROM message_reactions WHERE message_id=?").bind(msg.id).first("n")).toBe(0);
   });
 });

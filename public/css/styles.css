@@ -1298,7 +1298,8 @@ label {
 }
 
 .msg-menu-card {
-  width: min(272px, 100%);
+  /* 이모지 공감 바 6칸이 한 줄에 들어가는 폭(카톡식 카드) */
+  width: min(308px, 100%);
   padding: var(--sp-2);
   display: flex;
   flex-direction: column;
@@ -1365,16 +1366,119 @@ label {
 }
 
 /* 꾹 누른 손가락이 아직 화면에 닿아 있는 채로 카드가 뜨면, 안드로이드 크롬이 카드 안의 '삭제'
- * 글자를 골라 복사·모두 선택·웹 검색·공유 툴바를 띄웠다. 카드·딤 안쪽은 무조건 선택 불가로 둔다. */
+ * 글자를 골라 복사·모두 선택·웹 검색·공유 툴바를 띄웠다. 카드·딤·공감 칩 안쪽은 무조건 선택 불가로 둔다. */
 .msg-menu-backdrop,
 .msg-menu-backdrop *,
 .msg-menu-card,
 .msg-menu-card *,
 .msg-menu-item,
-.msg-menu-item * {
+.msg-menu-item *,
+.msg-reactions,
+.msg-reactions *,
+.msg-reaction-chip,
+.msg-reaction-chip * {
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
+}
+
+/* 카톡식 공감(리액션) — 메뉴 카드 맨 위의 이모지 바 */
+.msg-react-bar {
+  display: flex;
+  align-items: stretch;
+  gap: 1px;
+  padding: 2px 2px 7px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.msg-react-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.msg-react-btn:hover,
+.msg-react-btn:focus-visible {
+  background: var(--surface-subtle);
+}
+
+/* 이미 내가 누른 이모지는 은은하게 표시한다. */
+.msg-react-btn.is-mine {
+  background: var(--accent-soft);
+}
+
+.msg-react-glyph {
+  font-size: 21px;
+  line-height: 1;
+}
+
+.msg-react-count {
+  font-size: var(--fs-12);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 말풍선 아래 공감 칩 */
+.msg-reactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.msg-reactions[hidden] {
+  display: none;
+}
+
+.msg-row.is-mine .msg-reactions {
+  justify-content: flex-end;
+}
+
+.msg-reaction-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 26px;
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--fs-12);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.msg-reaction-chip:hover,
+.msg-reaction-chip:focus-visible {
+  border-color: var(--line-strong);
+}
+
+.msg-reaction-chip.is-mine {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.msg-reaction-glyph {
+  font-size: 13px;
+  line-height: 1;
+}
+
+.msg-reaction-count {
+  font-variant-numeric: tabular-nums;
 }
 
 /* 클립보드 API가 막힌 환경에서만 쓰는 숨은 입력상자 */

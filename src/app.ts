@@ -9,7 +9,7 @@ import { minute, participantReadGuard, spaceLimit, spaceReadHeadroom, takePartic
 import { reusableTicket, verifyReusableTicket } from "./send-confirmation";
 import { requireSql, refusal } from "./transaction";
 import { rejectRecentlyDenied, rememberDenied } from "./auth-window";
-import { api, apiError, serveAsset } from "./v2";
+import { api, apiError, serveAsset, setReaction } from "./v2";
 import { assistantText, humanLink } from "./guide";
 import { cleanName, cleanText, isPreviewBot, LIMITS, Refused } from "./policy";
 import {
@@ -17,6 +17,7 @@ import {
   routeQuestion, safeExcerpt, type QuestionState, type RelayTurn,
 } from "./questions";
 import { HISTORY_PAGE, historyScan, historyTail, historyWindow, retentionCutoff, retentionGuard } from "./retention";
+import { reactionGeneration, readReactions, type ReactionSummary } from "./reactions";
 import { maintain } from "./maintenance";
 import { decodeImageBase64, imageInputLimit, imageJsonLimit, inspectImage, readImageInput, type ImageData } from "./image-data";
 import {
@@ -827,6 +828,7 @@ export async function sendMessage(
 export function renderRead(
   who: Participant, messages: Message[], more: boolean, ticket: string,
   questions: QuestionState[] = [], turns: RelayTurn[] = [], next?: number,
+  reactions: Map<number, ReactionSummary[]> = new Map(),
 ): string {
   // Body lines are indented by 4 spaces, so a body can never start a line that looks like a header ('#'),
   // a message ('[') or a separator; '&', '<' and '>' are HTML-escaped.
@@ -853,6 +855,9 @@ export function renderRead(
     const reply = m.reply_to ? ` (답장: ${m.reply_to})` : "";
     lines.push(`[${m.id}] ${when(m.created_at)} ${escapeHtml(m.sender)}(${kindLabel(m.sender_kind)})${relay}${reply}`);
     if (m.image) lines.push(`[이미지 #${m.id} ${m.image.mime} ${Math.ceil(m.image.bytes / 1000)}KB ${m.image.width}×${m.image.height}]`);
+    const cheered = reactions.get(m.id);
+    if (cheered?.length) lines.push(`[공감 ${cheered.map((row) => `${row.emoji}${row.count}`).join(" ")}` +
+      ` (${[...new Set(cheered.flatMap((row) => row.names))].map(escapeHtml).join(",")})]`);
     if (m.body) for (const line of m.body.split("\n")) lines.push("    " + escapeHtml(line));
   }
   for (const turn of turns) {
@@ -923,7 +928,8 @@ async function participantRoute(request: Request, env: Env, url: URL, roomId: st
     try {
       const who = await authenticate(env, request, roomId, keyFrom(request, url), "read", true);
       const [messages, more, ticket, questions, turns, next] = await readWithTicket(env, who, sinceOf(url));
-      return plain(renderRead(who, messages, more, ticket, questions, turns, next));
+      const reactions = await readReactions(env.DB, roomId, messages.map((m) => m.id), who.id);
+      return plain(renderRead(who, messages, more, ticket, questions, turns, next, reactions));
     } catch (e) {
       if (e instanceof DailyCapacity) throw e;
       if (e instanceof Refused) return e.retryAfter ? retry(e) : error(e.code, true);
@@ -935,6 +941,10 @@ async function participantRoute(request: Request, env: Env, url: URL, roomId: st
       const who = await authenticate(env, request, roomId, keyFrom(request, url), "read", true);
       const [messages, more, ticket, questions, turns, next] = await readWithTicket(env, who, sinceOf(url),
         !request.headers.has("x-mailbox-key"));
+      const [reactions, generation] = await Promise.all([
+        readReactions(env.DB, roomId, messages.map((m) => m.id), who.id),
+        reactionGeneration(env.DB, roomId),
+      ]);
       return json({
         notice: TRUST_NOTICE.join(" "),
         room: { name: who.room_name },
@@ -947,10 +957,12 @@ async function participantRoute(request: Request, env: Env, url: URL, roomId: st
           created_at: m.created_at,
           reply_to: m.reply_to,
           relayed_for: m.relayed_for,
+          reactions: reactions.get(m.id) ?? [],
           ...(m.image ? { image: m.image } : {}),
         })),
         more,
         next,
+        reaction_generation: generation,
         ...(ticket ? { ticket } : {}),
         questions,
         relay_turns: turns,
@@ -998,7 +1010,29 @@ async function participantRoute(request: Request, env: Env, url: URL, roomId: st
       throw e;
     }
   }
-  if (["read", "messages", "send"].includes(action)) return error("method_not_allowed", action !== "messages");
+  if (action === "react" && ["GET", "POST"].includes(request.method)) {
+    try {
+      if (request.method === "GET") {
+        const who = await authenticate(env, request, roomId, keyFrom(request, url), "send");
+        const { message_id, mine, reactions } = await setReaction(env, who, roomId, q.get("id"), q.get("emoji"));
+        const summary = reactions.map((row) => `${row.emoji}${row.count}`).join(" ");
+        return plain(`ok: #${message_id} emoji=${mine ?? "none"} reactions=${summary || "none"}\n`);
+      }
+      // POST: 키는 헤더에 두고 본문에 id·emoji만 담는다(GET만 되는 도구는 위의 주소 방식을 쓴다).
+      if (q.has("k")) throw new Refused("key_conflict");
+      const header = request.headers.has("x-mailbox-key");
+      const whoFromHeader = header ? await authenticate(env, request, roomId, keyFrom(request, url), "send") : null;
+      const data = await readBody(request);
+      const who = whoFromHeader ?? await authenticate(env, request, roomId, keyFrom(request, url, data.k), "send");
+      if (header && data.k != null) throw new Refused("key_conflict");
+      return json({ ok: true, ...(await setReaction(env, who, roomId, data.id, data.emoji)) });
+    } catch (e) {
+      if (e instanceof DailyCapacity) throw e;
+      if (e instanceof Refused) return e.retryAfter ? retry(e) : error(e.code, request.method === "GET");
+      throw e;
+    }
+  }
+  if (["read", "messages", "send", "react"].includes(action)) return error("method_not_allowed", action !== "messages");
   return error("not_found", false);
 }
 
@@ -1175,13 +1209,13 @@ async function handleRequest(request: Request, env: Env, url: URL): Promise<Resp
   const parts = url.pathname.split("/").filter(Boolean);
   const participantPath = parts.length === 3 && parts[0] === "r";
   const imagePath = parts[0] === "r" && parts[2] === "image" && parts.length === 4;
-  const plainError = participantPath && request.method === "GET" && ["read", "send"].includes(parts[2]);
+  const plainError = participantPath && request.method === "GET" && ["read", "send", "react"].includes(parts[2]);
   try {
     if (request.url.length > MAX_URL) return isApi ? apiError(new Refused("invalid")) : error("url_too_long", true);
     if (isApi || parts[0] === "admin" || participantPath || imagePath) {
       const { estimate } = await recentCapacity(env.DB, nowSeconds());
       if (estimate >= STOP_TRAFFIC) throw new DailyCapacity();
-      const mutation = request.method !== "GET" && request.method !== "HEAD" || participantPath && parts[2] === "send";
+      const mutation = request.method !== "GET" && request.method !== "HEAD" || participantPath && ["send", "react"].includes(parts[2]);
       const credentialRepair = url.pathname === "/api/spaces/recover" ||
         url.pathname.endsWith("/revoke") || url.pathname.endsWith("/revoke-all");
       if (mutation && !credentialRepair) await requireCapacity(env.DB, STOP_MUTATIONS);

@@ -1,7 +1,7 @@
 // 아르센 우편함 v2 메인 앱 컨트롤러 (화면 1~9 라우팅 · 폴링 · 보안 수칙 통합)
 
-import { apiRequest, isAuthRefusal } from "./api.js?v=2.5.12";
-import { applyChatPreferences, notifyAssistantReply, openChatSettings, shouldSubmitMessage } from "./chat-settings.js?v=2.5.12";
+import { apiRequest, isAuthRefusal } from "./api.js?v=2.5.13";
+import { applyChatPreferences, notifyAssistantReply, openChatSettings, shouldSubmitMessage } from "./chat-settings.js?v=2.5.13";
 import {
   BRAND_NAME,
   HERO_TAGLINE,
@@ -10,13 +10,14 @@ import {
   POLL_IDLE_MS,
   POLL_OVERVIEW_ACTIVE_MS,
   POLL_OVERVIEW_IDLE_MS,
+  REACTION_EMOJIS,
   SENSITIVE_PATTERN,
   SPACE_LIMITS,
   TRUST_NOTICE_SHORT,
   errorMessage,
   kindMeta,
   validateMessageInput,
-} from "./constants.js?v=2.5.12";
+} from "./constants.js?v=2.5.13";
 import {
   buildAvatar,
   buildHeroIllustration,
@@ -35,7 +36,7 @@ import {
   isLongMessage,
   nowSeconds,
   refreshLiveCheckNodes,
-} from "./dom.js?v=2.5.12";
+} from "./dom.js?v=2.5.13";
 import {
   clearRoomKey,
   clearSpaceKey,
@@ -49,7 +50,7 @@ import {
   setRoomRemember,
   setSpaceKey,
   setSpaceRemember,
-} from "./keystore.js?v=2.5.12";
+} from "./keystore.js?v=2.5.13";
 import {
   createSheetManager,
   makeTwoStepButton,
@@ -61,18 +62,18 @@ import {
   openRoomCreateSheet,
   openRoomManageSheet,
   serverParticipantStatus,
-} from "./sheets.js?v=2.5.12&history=2&maintenance=1";
-import { PARTICIPANT_FILTERS, participantNotes, participantRole, participantRoleLabel } from "./participant-avatar.js?v=2.5.12";
-import { initTheme } from "./theme.js?v=2.5.12";
-import { createImagePicker, createImageViewer, formatImageBytes, postImage } from "./images.js?v=2.5.12";
-import { createMentionPicker } from "./mention.js?v=2.5.12";
+} from "./sheets.js?v=2.5.13&history=2&maintenance=1";
+import { PARTICIPANT_FILTERS, participantNotes, participantRole, participantRoleLabel } from "./participant-avatar.js?v=2.5.13";
+import { initTheme } from "./theme.js?v=2.5.13";
+import { createImagePicker, createImageViewer, formatImageBytes, postImage } from "./images.js?v=2.5.13";
+import { createMentionPicker } from "./mention.js?v=2.5.13";
 import {
   announceNewMessages,
   buildMicButton,
   buildVoiceStatusBar,
   buildVoiceToggleButton,
   stopVoiceSession,
-} from "./voice.js?v=2.5.12";
+} from "./voice.js?v=2.5.13";
 
 initTheme();
 initViewportHeight();
@@ -123,6 +124,7 @@ const state = {
   imageMaxEdge: undefined,
   imageDraft: null,
   imageRevision: null,
+  reactionGeneration: null,
   memberFilter: "all",
   guestMeta: { roomName: "", meName: "", meId: "" },
   replyTo: null,
@@ -448,7 +450,7 @@ function closeMessageMenu() {
   if (cleanup) cleanup();
 }
 
-function openMessageMenu(items, trigger = null) {
+function openMessageMenu(items, trigger = null, lead = null) {
   closeMessageMenu();
   const previousFocus = trigger || document.activeElement;
   const backdrop = el("div", { className: "msg-menu-backdrop" });
@@ -511,6 +513,8 @@ function openMessageMenu(items, trigger = null) {
     ),
   );
   card.append(...buttons);
+  // 카톡처럼 이모지 공감 바를 카드 맨 위에 둔다(구분선 아래가 복사·답장·삭제).
+  if (lead) card.prepend(lead);
   backdrop.appendChild(card);
   backdrop.addEventListener("click", (e) => {
     if (e.target !== backdrop) return;
@@ -563,7 +567,7 @@ function openMessageMenu(items, trigger = null) {
   buttons[0]?.focus({ preventScroll: true });
 }
 
-/** 말풍선 메뉴: 복사 / 답장 / 삭제(방장이거나 내 글일 때만) */
+/** 말풍선 메뉴: 복사 / 답장 / 삭제(방장이거나 내 글일 때만) + 위쪽 이모지 공감 바 */
 function openMessageActions({ message, deletable, scrollBox }) {
   const isGuest = state.route === "guest";
   const roomId = isGuest ? state.guestRoomId : state.currentRoomId;
@@ -620,7 +624,184 @@ function openMessageActions({ message, deletable, scrollBox }) {
       },
     });
   }
-  openMessageMenu(items);
+  openMessageMenu(items, null, buildReactionBar(message));
+}
+
+/* =========================================================================
+   카톡식 공감(리액션) — 목록의 reactions를 그대로 그리고, 내 것만 바로 바꿔 낙관적으로 보여 준다.
+   ========================================================================= */
+const REACTION_HOLD_MS = 450;
+
+/** 지금 화면의 방·인증을 공감 요청에 쓸 모양으로 돌려준다. */
+function reactionContext() {
+  const isGuest = state.route === "guest";
+  const roomId = isGuest ? state.guestRoomId : state.currentRoomId;
+  if (!roomId) return null;
+  const auth = isGuest ? { participantKey: getRoomKey(roomId) } : { spaceKey: getSpaceKey() };
+  if (!auth.participantKey && !auth.spaceKey) return null;
+  return { isGuest, roomId, auth };
+}
+
+/** 리액션 바 순서(👍 ❤️ 😂 😮 😢 👏)로 정렬한다. 목록 밖 이모지(서버가 허용한 과거 값)는 뒤에 둔다. */
+function sortReactions(rows) {
+  const at = (emoji) => {
+    const found = REACTION_EMOJIS.indexOf(emoji);
+    return found === -1 ? REACTION_EMOJIS.length : found;
+  };
+  return [...rows].sort((a, b) => at(a.emoji) - at(b.emoji));
+}
+
+/** 서버 응답 없이 화면만 먼저 바꾸는 계산(개수·내 표시). 이름 목록은 서버 응답이 덮어쓴다. */
+function optimisticReaction(message, emoji) {
+  const rows = (message.reactions ?? []).map((row) => ({ ...row, names: [...(row.names ?? [])] }));
+  const mine = rows.find((row) => row.mine);
+  if (mine) {
+    mine.mine = false;
+    mine.count = Math.max(0, mine.count - 1);
+    if (mine.count === 0) rows.splice(rows.indexOf(mine), 1);
+  }
+  if (!mine || mine.emoji !== emoji) {
+    const target = rows.find((row) => row.emoji === emoji);
+    if (target) {
+      target.count += 1;
+      target.mine = true;
+    } else {
+      rows.push({ emoji, count: 1, names: [], mine: true });
+    }
+  }
+  message.reactions = sortReactions(rows);
+}
+
+/** 내 공감을 토글한다. 이미 누른 이모지면 해제되고, 다른 이모지면 교체된다. */
+async function toggleReaction(message, emoji) {
+  const ctx = reactionContext();
+  if (!ctx) return;
+  const before = (message.reactions ?? []).map((row) => ({ ...row, names: [...(row.names ?? [])] }));
+  const sGen = state.sessionGen;
+  const rGen = state.roomGen;
+  optimisticReaction(message, emoji);
+  refreshReactionChips(message.id);
+  try {
+    const data = await apiRequest(
+      `/api/rooms/${encodeURIComponent(ctx.roomId)}/messages/${message.id}/react`,
+      { ...ctx.auth, method: "POST", body: { emoji } },
+    );
+    if (sGen !== state.sessionGen || rGen !== state.roomGen) return;
+    const live = state.messages.find((m) => m.id === message.id) ?? message;
+    if (Array.isArray(data?.reactions)) live.reactions = sortReactions(data.reactions);
+    refreshReactionChips(message.id);
+  } catch (err) {
+    if (sGen === state.sessionGen && rGen === state.roomGen) {
+      message.reactions = before;
+      refreshReactionChips(message.id);
+    }
+    if (isAuthRefusal(err)) return handleDefinitiveAuthRefusal(err, ctx.isGuest);
+    showToast(errorMessage(err));
+  }
+}
+
+/** 누가 눌렀는지: 칩을 길게 누르면 이름을 알림으로 보여 준다. */
+function announceReaction(row) {
+  const names = (row.names ?? []).filter(Boolean);
+  const who = names.length ? names.join(", ") : "아직 아무도";
+  showToast(`${row.emoji} ${who}`);
+}
+
+/** 칩: 짧게 누르면 내 공감 토글, 길게 누르면 누가 눌렀는지. */
+function attachChipPress(chip, row) {
+  let timer = null;
+  let held = false;
+  const cancel = () => {
+    if (timer !== null) {
+      window.clearTimeout(timer);
+      timer = null;
+    }
+  };
+  chip.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" || e.button !== 0) return;
+    held = false;
+    cancel();
+    timer = window.setTimeout(() => {
+      timer = null;
+      held = true;
+      announceReaction(row);
+    }, REACTION_HOLD_MS);
+  });
+  for (const type of ["pointerup", "pointercancel", "pointerleave"])
+    chip.addEventListener(type, cancel);
+  chip.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (held) {
+      held = false;
+      e.preventDefault();
+      return;
+    }
+    const message = state.messages.find((m) => m.id === Number(chip.dataset.messageId));
+    if (message) toggleReaction(message, row.emoji);
+  });
+}
+
+/** 말풍선 아래 리액션 칩 줄을 그린다(없으면 숨긴다). */
+function renderReactionChips(slot, message) {
+  clearNode(slot);
+  const rows = message.reactions ?? [];
+  slot.hidden = rows.length === 0;
+  for (const row of sortReactions(rows)) {
+    const chip = el(
+      "button",
+      {
+        type: "button",
+        className: `msg-reaction-chip${row.mine ? " is-mine" : ""}`,
+        dataset: { messageId: String(message.id), emoji: row.emoji },
+        "aria-pressed": row.mine ? "true" : "false",
+        "aria-label": `${row.emoji} ${row.count}명 · ${row.mine ? "내 공감 해제" : "내 공감 남기기"}`,
+        title: `${[...new Set(row.names ?? [])].join(", ")}`,
+      },
+      el("span", { className: "msg-reaction-glyph", text: row.emoji }),
+      el("span", { className: "msg-reaction-count", text: String(row.count) }),
+    );
+    attachChipPress(chip, row);
+    slot.appendChild(chip);
+  }
+}
+
+/** 지금 화면에 그려진 그 글의 칩만 다시 그린다(대화 스크롤·위치를 건드리지 않는다). */
+function refreshReactionChips(messageId) {
+  const message = state.messages.find((m) => m.id === messageId);
+  const slot = document.querySelector(`[data-message-id="${messageId}"] .msg-reactions`);
+  if (!message || !slot) return;
+  renderReactionChips(slot, message);
+}
+
+/** 카톡식 공감 바: 지금 내 공감은 은은하게, 이미 받은 개수는 작게 보여 준다. */
+function buildReactionBar(message) {
+  const rows = message.reactions ?? [];
+  const counts = new Map(rows.map((row) => [row.emoji, row.count]));
+  const mine = new Set(rows.filter((row) => row.mine).map((row) => row.emoji));
+  const bar = el("div", { className: "msg-react-bar", role: "group", "aria-label": "공감 남기기" });
+  for (const emoji of REACTION_EMOJIS) {
+    const count = counts.get(emoji) ?? 0;
+    bar.appendChild(
+      el(
+        "button",
+        {
+          type: "button",
+          className: `msg-react-btn${mine.has(emoji) ? " is-mine" : ""}`,
+          dataset: { emoji },
+          "aria-pressed": mine.has(emoji) ? "true" : "false",
+          "aria-label": `${emoji} 공감${count ? ` (${count}명)` : ""}`,
+          onClick: (e) => {
+            e.stopPropagation();
+            closeMessageMenu();
+            void toggleReaction(message, emoji);
+          },
+        },
+        el("span", { className: "msg-react-glyph", text: emoji }),
+        count ? el("span", { className: "msg-react-count", text: String(count) }) : null,
+      ),
+    );
+  }
+  return bar;
 }
 
 let turnstileLoading;
@@ -1403,6 +1584,7 @@ function resetRoomView(roomId) {
   state.messages = [];
   state.questions.clear();
   state.notificationsArmed = false;
+  state.reactionGeneration = null;
   resetHistory();
   state.guestMeta = { roomName: "", meName: "", meId: "" };
   state.memberFilter = "all";
@@ -1418,6 +1600,45 @@ async function selectRoom(roomId, switchMobileToChat = true) {
   state.statusBanner = null;
   renderApp();
   await pollCurrentRoom(true);
+}
+
+/** 공감이 바뀌었다는 지문을 받았을 때만 부른다: 지금 화면 글들의 공감을 한 번에 다시 받아 칩만 갱신한다. */
+let reactionRefresh = null;
+function refreshReactions() {
+  const ctx = reactionContext();
+  if (!ctx || reactionRefresh) return reactionRefresh;
+  const ids = state.messages.slice(-200).map((m) => m.id);
+  if (!ids.length) return null;
+  const sGen = state.sessionGen;
+  const rGen = state.roomGen;
+  reactionRefresh = apiRequest(
+    `/api/rooms/${encodeURIComponent(ctx.roomId)}/reactions?ids=${ids.join(",")}`,
+    ctx.auth,
+  )
+    .then((data) => {
+      if (sGen !== state.sessionGen || rGen !== state.roomGen) return;
+      if (typeof data?.generation === "string") state.reactionGeneration = data.generation;
+      const byId = new Map();
+      for (const row of data?.reactions ?? []) {
+        const rows = byId.get(row.message_id) ?? [];
+        rows.push({ emoji: row.emoji, count: row.count, names: row.names ?? [], mine: Boolean(row.mine) });
+        byId.set(row.message_id, rows);
+      }
+      for (const message of state.messages) {
+        const rows = byId.get(message.id);
+        if (!rows) {
+          if (message.reactions?.length) message.reactions = [];
+          continue;
+        }
+        message.reactions = sortReactions(rows);
+      }
+      for (const message of state.messages) refreshReactionChips(message.id);
+    })
+    .catch(() => {})
+    .finally(() => {
+      reactionRefresh = null;
+    });
+  return reactionRefresh;
 }
 
 async function pollCurrentRoom(initial = false, refreshOverview = false) {
@@ -1514,6 +1735,12 @@ async function pollCurrentRoom(initial = false, refreshOverview = false) {
       pruneExpiredMessagesNow();
     }
     if (Number.isSafeInteger(msgData.next) && msgData.next > state.lastMessageId) state.lastMessageId = msgData.next;
+    // 다른 참가자의 공감이 바뀌면 지문이 달라진다. 그때만 칩을 다시 받아 그린다(매 폴링마다 받지 않는다).
+    if (typeof msgData?.reaction_generation === "string") {
+      const changed = state.reactionGeneration !== null && state.reactionGeneration !== msgData.reaction_generation;
+      state.reactionGeneration = msgData.reaction_generation;
+      if (changed && !opening) void refreshReactions();
+    }
     mergeQuestionStates(msgData.questions);
     if (state.retentionDays !== null) {
       const cutoff = nowSeconds() - state.retentionDays * 86400;
@@ -2104,9 +2331,15 @@ function renderMessagesTimeline(scrollBox, prepended = false) {
       row.classList.toggle("show-actions", showActions);
     });
 
+    const reactionSlot = el("div", { className: "msg-reactions" });
+    renderReactionChips(reactionSlot, m);
+
     const row = el(
       "article",
-      { className: `msg-row${isMine ? " is-mine" : ""}${grouped ? " is-grouped" : ""}${state.actionMsgId === m.id ? " show-actions" : ""}` },
+      {
+        className: `msg-row${isMine ? " is-mine" : ""}${grouped ? " is-grouped" : ""}${state.actionMsgId === m.id ? " show-actions" : ""}`,
+        dataset: { messageId: String(m.id) },
+      },
       grouped
         ? el("span", { className: "avatar-spacer", "aria-hidden": "true" })
         : buildAvatar(displaySender, kMeta.id, isMine ? "workspace-own-avatar" : "", profileWithAvatar(matchedMember)),
@@ -2115,6 +2348,7 @@ function renderMessagesTimeline(scrollBox, prepended = false) {
         { className: "msg-col" },
         metaRow,
         el("div", { className: "msg-bubble-row" }, bubble, replyBtn, menuBtn),
+        reactionSlot,
       ),
     );
 
