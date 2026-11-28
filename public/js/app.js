@@ -1,7 +1,7 @@
 // 아르센 우편함 v2 메인 앱 컨트롤러 (화면 1~9 라우팅 · 폴링 · 보안 수칙 통합)
 
-import { apiRequest, isAuthRefusal } from "./api.js?v=2.5.11";
-import { applyChatPreferences, notifyAssistantReply, openChatSettings, shouldSubmitMessage } from "./chat-settings.js?v=2.5.11";
+import { apiRequest, isAuthRefusal } from "./api.js?v=2.5.12";
+import { applyChatPreferences, notifyAssistantReply, openChatSettings, shouldSubmitMessage } from "./chat-settings.js?v=2.5.12";
 import {
   BRAND_NAME,
   HERO_TAGLINE,
@@ -16,7 +16,7 @@ import {
   errorMessage,
   kindMeta,
   validateMessageInput,
-} from "./constants.js?v=2.5.11";
+} from "./constants.js?v=2.5.12";
 import {
   buildAvatar,
   buildHeroIllustration,
@@ -35,7 +35,7 @@ import {
   isLongMessage,
   nowSeconds,
   refreshLiveCheckNodes,
-} from "./dom.js?v=2.5.11";
+} from "./dom.js?v=2.5.12";
 import {
   clearRoomKey,
   clearSpaceKey,
@@ -49,7 +49,7 @@ import {
   setRoomRemember,
   setSpaceKey,
   setSpaceRemember,
-} from "./keystore.js?v=2.5.11";
+} from "./keystore.js?v=2.5.12";
 import {
   createSheetManager,
   makeTwoStepButton,
@@ -61,18 +61,18 @@ import {
   openRoomCreateSheet,
   openRoomManageSheet,
   serverParticipantStatus,
-} from "./sheets.js?v=2.5.11&history=2&maintenance=1";
-import { PARTICIPANT_FILTERS, participantNotes, participantRole, participantRoleLabel } from "./participant-avatar.js?v=2.5.11";
-import { initTheme } from "./theme.js?v=2.5.11";
-import { createImagePicker, createImageViewer, formatImageBytes, postImage } from "./images.js?v=2.5.11";
-import { createMentionPicker } from "./mention.js?v=2.5.11";
+} from "./sheets.js?v=2.5.12&history=2&maintenance=1";
+import { PARTICIPANT_FILTERS, participantNotes, participantRole, participantRoleLabel } from "./participant-avatar.js?v=2.5.12";
+import { initTheme } from "./theme.js?v=2.5.12";
+import { createImagePicker, createImageViewer, formatImageBytes, postImage } from "./images.js?v=2.5.12";
+import { createMentionPicker } from "./mention.js?v=2.5.12";
 import {
   announceNewMessages,
   buildMicButton,
   buildVoiceStatusBar,
   buildVoiceToggleButton,
   stopVoiceSession,
-} from "./voice.js?v=2.5.11";
+} from "./voice.js?v=2.5.12";
 
 initTheme();
 initViewportHeight();
@@ -371,8 +371,8 @@ function attachBubbleActions(bubble, row, open) {
     window.setTimeout(() => {
       suppressClick = false;
     }, 700);
-    // 메뉴가 떴다는 것을 손끝으로 알린다(꾹 누르기가 인식된 순간 한 번, 미지원 기기는 무시).
-    navigator.vibrate?.(12);
+    // 진동은 기기(안드로이드 크롬 기본 롱프레스 햅틱)가 한 번만 울리게 둔다.
+    // 여기서 navigator.vibrate까지 부르면 OS 진동과 겹쳐 '뚜둑' 두 번 울린다.
     open({ x, y });
   };
 
