@@ -3,7 +3,7 @@
 // - 읽기는 window.speechSynthesis(ko-KR), 받아쓰기는 SpeechRecognition(ko-KR).
 // - 모드·자동 전송 설정은 이 기기에만 저장(localStorage)하고 서버로 보내지 않는다.
 
-import { el, icon } from "./dom.js?v=2.5.5";
+import { el, icon } from "./dom.js?v=2.5.6";
 
 const MODE_KEY = "arsen.voiceMode.v1";
 const AUTO_SEND_KEY = "arsen.voiceAutoSend.v1";
@@ -21,6 +21,17 @@ const RecognitionCtor = (() => {
 
 // 마이크가 "켜지는 중"인 채로 이만큼 지나면 원인을 알려 준다(인앱 브라우저는 조용히 막힌다).
 const START_TIMEOUT_MS = 5000;
+
+// 말이 끝난 뒤 이만큼(2.3초) 조용하면 한 문장으로 보고 마감한다.
+// 0.5~2초 숨 고르기로는 끊기지 않고, 다 말했을 때만 전송된다.
+const SILENCE_SEND_MS = 2300;
+// 브라우저가 continuous 를 무시하고 말하는 도중에 onend 를 부르면,
+// 마지막 발화에서 이만큼 안에 끊긴 경우에만 "아직 말하는 중"으로 보고 이어 듣는다.
+const RESUME_AFTER_END_MS = 700;
+// 브라우저가 자꾸 끊어도 이 횟수까지만 이어 듣는다(무한 재시작 방지).
+const MAX_AUTO_RESUMES = 3;
+// stop() 뒤 onend 가 오지 않는 경우를 대비한 안전장치 — 이만큼 지나면 마감·전송한다.
+const CLOSE_GUARD_MS = 1500;
 
 /** 지금 열린 브라우저가 어떤 환경인지 — 안내 문구를 원인별로 고르기 위해 */
 function detectBrowserEnv() {
@@ -98,6 +109,8 @@ let recognition = null;
 let manualStop = false;
 let starting = false;
 let startTimer = 0;
+let silenceTimer = 0;
+let closeGuard = 0;
 
 // iOS는 사용자 터치/클릭으로 시작한 읽기만 허용한다. 첫 터치에서 한 번 열어 두고,
 // 그 전에 도착한 글은 잠시 모아 두었다가 그 터치 때 읽어 준다.
@@ -184,6 +197,20 @@ function clearStartTimer() {
   if (startTimer) {
     window.clearTimeout(startTimer);
     startTimer = 0;
+  }
+}
+
+function clearSilenceTimer() {
+  if (silenceTimer) {
+    window.clearTimeout(silenceTimer);
+    silenceTimer = 0;
+  }
+}
+
+function clearCloseGuard() {
+  if (closeGuard) {
+    window.clearTimeout(closeGuard);
+    closeGuard = 0;
   }
 }
 
@@ -380,110 +407,209 @@ function startListening() {
   stopSpeaking();
   primeSpeech();
 
-  let engine;
-  try {
-    engine = new RecognitionCtor();
-  } catch {
-    showToast(stalledToast());
-    return;
-  }
-
-  const base = ta.value && !/\s$/.test(ta.value) ? `${ta.value} ` : ta.value;
-  let finalText = "";
-  let interimText = "";
   manualStop = false;
   starting = true;
   notify();
 
-  engine.lang = "ko-KR";
-  engine.continuous = false;
-  engine.interimResults = true;
-  engine.maxAlternatives = 1;
+  clearSilenceTimer();
+  clearCloseGuard();
 
-  engine.onstart = () => {
-    clearStartTimer();
-    starting = false;
-    listening = true;
-    notify();
-  };
-  engine.onresult = (event) => {
-    finalText = "";
-    interimText = "";
-    for (let i = 0; i < event.results.length; i += 1) {
-      const result = event.results[i];
-      const piece = result?.[0]?.transcript ?? "";
-      if (result.isFinal) finalText += piece;
-      else interimText += piece;
-    }
+  // 한 번의 "듣기" 전체(브라우저가 중간에 끊어 다시 이어 들은 것까지)에서 공유하는 상태.
+  let heard = false; // 이번 듣기에서 한 마디라도 받아썼는지
+  let lastSpeechAt = 0; // 마지막으로 결과가 들어온 시각
+  let resumes = 0; // 브라우저가 말 도중 끊었을 때 이어 들은 횟수
+  let silenceFired = false; // 침묵 타이머로 마감을 시작했는지
+  let sent = false; // 이미 전송했는지(중복 전송 방지)
+
+  /** 다 말한 것으로 보고 한 번만 전송한다. */
+  const sendOnce = () => {
+    if (sent || manualStop) return;
+    if (!settings.mode || !settings.autoSend || !heard) return;
     const target = currentTextarea();
-    if (!target) return;
-    target.value = `${base}${finalText}${interimText}`.trimStart();
-    syncComposer(target);
-  };
-  engine.onerror = (event) => {
-    clearStartTimer();
-    starting = false;
-    listening = false;
-    const reason = event?.error || "";
-    if (reason === "aborted") return;
-    if (reason === "not-allowed" || reason === "service-not-allowed") {
-      showToast(permissionToast());
-    } else if (reason === "no-speech") {
-      showToast("말소리가 들리지 않았어요. 마이크를 눌러 다시 말해 주세요.");
-    } else if (reason === "audio-capture") {
-      showToast(ENV.inApp ? stalledToast() : "마이크를 찾지 못했어요. 기기 마이크 연결을 확인해 주세요.");
-    } else if (reason === "network") {
-      showToast("음성 인식 서버에 연결하지 못했어요. 잠시 뒤 다시 시도해 주세요.");
-    } else {
-      showToast(stalledToast());
-    }
-    notify();
-  };
-  engine.onend = () => {
-    clearStartTimer();
-    starting = false;
-    listening = false;
-    const shouldSend = settings.mode && settings.autoSend && !manualStop && finalText.trim().length > 0;
-    notify();
-    if (shouldSend) {
-      const target = currentTextarea();
-      const form = target?.closest("form");
-      if (form && typeof form.requestSubmit === "function") form.requestSubmit();
-    }
+    const form = target?.closest("form");
+    if (!form || typeof form.requestSubmit !== "function") return;
+    sent = true;
+    form.requestSubmit();
   };
 
-  recognition = engine;
-  try {
-    engine.start();
-  } catch {
-    clearStartTimer();
-    starting = false;
-    recognition = null;
-    listening = false;
-    notify();
-    showToast(stalledToast());
-    return;
-  }
+  /** 말이 이어질 때마다 2.3초 침묵 타이머를 다시 건다. */
+  const armSilenceTimer = () => {
+    clearSilenceTimer();
+    if (silenceFired) return;
+    // 자동 전송이 꺼져 있으면 침묵으로 끊지 않고 사용자가 멈출 때까지 계속 듣는다.
+    if (!(settings.mode && settings.autoSend)) return;
+    silenceTimer = window.setTimeout(() => {
+      silenceTimer = 0;
+      if (silenceFired || manualStop) return;
+      const current = recognition;
+      if (!current || !listening) return;
+      silenceFired = true;
+      // 정상 종료를 요청해 마지막 문장까지 받아쓴 뒤 onend 에서 한 번만 전송한다.
+      try {
+        current.stop();
+      } catch {
+        try {
+          current.abort();
+        } catch {
+          /* 이미 끝난 인식 */
+        }
+      }
+      // onend 가 오지 않는 브라우저를 위한 안전장치.
+      closeGuard = window.setTimeout(() => {
+        closeGuard = 0;
+        if (recognition !== current || !listening) return;
+        try {
+          current.abort();
+        } catch {
+          /* 이미 끝난 인식 */
+        }
+        if (recognition === current) recognition = null;
+        listening = false;
+        starting = false;
+        notify();
+        sendOnce();
+      }, CLOSE_GUARD_MS);
+    }, SILENCE_SEND_MS);
+  };
 
-  // 인앱 브라우저는 마이크를 조용히 막아 두기도 한다: 시작도 오류도 없으면 원인을 알려 준다.
-  clearStartTimer();
-  startTimer = window.setTimeout(() => {
-    startTimer = 0;
-    if (listening || recognition !== engine) return;
+  const run = () => {
+    let engine;
     try {
-      engine.abort();
+      engine = new RecognitionCtor();
     } catch {
-      /* 이미 끝난 인식 */
+      showToast(stalledToast());
+      starting = false;
+      listening = false;
+      notify();
+      return;
     }
-    if (recognition === engine) recognition = null;
-    starting = false;
-    notify();
-    showToast(stalledToast());
-  }, START_TIMEOUT_MS);
+
+    const value = currentTextarea()?.value ?? "";
+    const base = value && !/\s$/.test(value) ? `${value} ` : value;
+    let finalText = "";
+    let interimText = "";
+
+    engine.lang = "ko-KR";
+    // 문장 중간에 잠깐 숨을 고르거나 머뭇거려도 브라우저가 인식을 끊지 않게 한다.
+    engine.continuous = true;
+    engine.interimResults = true;
+    engine.maxAlternatives = 1;
+
+    engine.onstart = () => {
+      clearStartTimer();
+      starting = false;
+      listening = true;
+      notify();
+    };
+    engine.onresult = (event) => {
+      lastSpeechAt = Date.now();
+      finalText = "";
+      interimText = "";
+      for (let i = 0; i < event.results.length; i += 1) {
+        const result = event.results[i];
+        const piece = result?.[0]?.transcript ?? "";
+        if (result.isFinal) finalText += piece;
+        else interimText += piece;
+      }
+      const target = currentTextarea();
+      if (!target) return;
+      const next = `${base}${finalText}${interimText}`.trimStart();
+      if (next.trim()) heard = true;
+      target.value = next;
+      syncComposer(target);
+      // 아직 말하는 중 — 마감 타이머를 계속 미룬다.
+      armSilenceTimer();
+    };
+    engine.onerror = (event) => {
+      clearStartTimer();
+      clearSilenceTimer();
+      clearCloseGuard();
+      starting = false;
+      listening = false;
+      if (recognition === engine) recognition = null;
+      const reason = event?.error || "";
+      if (reason === "aborted") {
+        notify();
+        return;
+      }
+      if (reason === "not-allowed" || reason === "service-not-allowed") {
+        showToast(permissionToast());
+      } else if (reason === "no-speech") {
+        showToast("말소리가 들리지 않았어요. 마이크를 눌러 다시 말해 주세요.");
+      } else if (reason === "audio-capture") {
+        showToast(ENV.inApp ? stalledToast() : "마이크를 찾지 못했어요. 기기 마이크 연결을 확인해 주세요.");
+      } else if (reason === "network") {
+        showToast("음성 인식 서버에 연결하지 못했어요. 잠시 뒤 다시 시도해 주세요.");
+      } else {
+        showToast(stalledToast());
+      }
+      notify();
+    };
+    engine.onend = () => {
+      clearStartTimer();
+      clearSilenceTimer();
+      clearCloseGuard();
+      starting = false;
+      listening = false;
+      if (recognition === engine) recognition = null;
+      // Android Chrome 등이 continuous 를 무시하고 말하는 도중에 끊은 경우:
+      // 침묵 마감 전이고 마지막 발화 직후라면 반 토막으로 보내지 않고 이어 듣는다.
+      const cutShort =
+        !manualStop &&
+        !silenceFired &&
+        heard &&
+        Date.now() - lastSpeechAt < RESUME_AFTER_END_MS &&
+        resumes < MAX_AUTO_RESUMES;
+      if (cutShort) {
+        resumes += 1;
+        starting = true;
+        notify();
+        run();
+        return;
+      }
+      notify();
+      sendOnce();
+    };
+
+    recognition = engine;
+    try {
+      engine.start();
+    } catch {
+      clearStartTimer();
+      clearSilenceTimer();
+      clearCloseGuard();
+      starting = false;
+      if (recognition === engine) recognition = null;
+      listening = false;
+      notify();
+      showToast(stalledToast());
+      return;
+    }
+
+    // 인앱 브라우저는 마이크를 조용히 막아 두기도 한다: 시작도 오류도 없으면 원인을 알려 준다.
+    clearStartTimer();
+    startTimer = window.setTimeout(() => {
+      startTimer = 0;
+      if (listening || recognition !== engine) return;
+      try {
+        engine.abort();
+      } catch {
+        /* 이미 끝난 인식 */
+      }
+      if (recognition === engine) recognition = null;
+      starting = false;
+      notify();
+      showToast(stalledToast());
+    }, START_TIMEOUT_MS);
+  };
+
+  run();
 }
 
 export function stopListening() {
   clearStartTimer();
+  clearSilenceTimer();
+  clearCloseGuard();
   if (!recognition) {
     if (listening || starting) {
       listening = false;

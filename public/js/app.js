@@ -1,7 +1,7 @@
 // 아르센 우편함 v2 메인 앱 컨트롤러 (화면 1~9 라우팅 · 폴링 · 보안 수칙 통합)
 
-import { apiRequest, isAuthRefusal } from "./api.js?v=2.5.5";
-import { applyChatPreferences, notifyAssistantReply, openChatSettings, shouldSubmitMessage } from "./chat-settings.js?v=2.5.5";
+import { apiRequest, isAuthRefusal } from "./api.js?v=2.5.6";
+import { applyChatPreferences, notifyAssistantReply, openChatSettings, shouldSubmitMessage } from "./chat-settings.js?v=2.5.6";
 import {
   BRAND_NAME,
   HERO_TAGLINE,
@@ -16,7 +16,7 @@ import {
   errorMessage,
   kindMeta,
   validateMessageInput,
-} from "./constants.js?v=2.5.5";
+} from "./constants.js?v=2.5.6";
 import {
   buildAvatar,
   buildHeroIllustration,
@@ -35,7 +35,7 @@ import {
   isLongMessage,
   nowSeconds,
   refreshLiveCheckNodes,
-} from "./dom.js?v=2.5.5";
+} from "./dom.js?v=2.5.6";
 import {
   clearRoomKey,
   clearSpaceKey,
@@ -49,7 +49,7 @@ import {
   setRoomRemember,
   setSpaceKey,
   setSpaceRemember,
-} from "./keystore.js?v=2.5.5";
+} from "./keystore.js?v=2.5.6";
 import {
   createSheetManager,
   makeTwoStepButton,
@@ -61,18 +61,18 @@ import {
   openRoomCreateSheet,
   openRoomManageSheet,
   serverParticipantStatus,
-} from "./sheets.js?v=2.5.5&history=2&maintenance=1";
-import { PARTICIPANT_FILTERS, participantNotes, participantRole, participantRoleLabel } from "./participant-avatar.js?v=2.5.5";
-import { initTheme } from "./theme.js?v=2.5.5";
-import { createImagePicker, createImageViewer, formatImageBytes, postImage } from "./images.js?v=2.5.5";
-import { createMentionPicker } from "./mention.js?v=2.5.5";
+} from "./sheets.js?v=2.5.6&history=2&maintenance=1";
+import { PARTICIPANT_FILTERS, participantNotes, participantRole, participantRoleLabel } from "./participant-avatar.js?v=2.5.6";
+import { initTheme } from "./theme.js?v=2.5.6";
+import { createImagePicker, createImageViewer, formatImageBytes, postImage } from "./images.js?v=2.5.6";
+import { createMentionPicker } from "./mention.js?v=2.5.6";
 import {
   announceNewMessages,
   buildMicButton,
   buildVoiceStatusBar,
   buildVoiceToggleButton,
   stopVoiceSession,
-} from "./voice.js?v=2.5.5";
+} from "./voice.js?v=2.5.6";
 
 initTheme();
 initViewportHeight();
