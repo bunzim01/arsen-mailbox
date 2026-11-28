@@ -112,6 +112,11 @@ const ICON_PATHS = {
     ["path", { d: "M9 14L4 9L9 4" }],
     ["path", { d: "M20 20V13C20 11.3 18.7 10 17 10H4" }],
   ],
+  more: [
+    ["circle", { cx: 5.5, cy: 12, r: 1.4, fill: "currentColor" }],
+    ["circle", { cx: 12, cy: 12, r: 1.4, fill: "currentColor" }],
+    ["circle", { cx: 18.5, cy: 12, r: 1.4, fill: "currentColor" }],
+  ],
   copy: [
     ["rect", { x: 9, y: 9, width: 11, height: 11, rx: 2 }],
     ["path", { d: "M5 15H4C3.4 15 3 14.6 3 14V5C3 4.4 3.4 4 4 4H13C13.6 4 14 4.4 14 5V6" }],

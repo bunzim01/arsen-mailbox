@@ -1212,6 +1212,39 @@ label {
   margin-bottom: var(--sp-2);
 }
 
+/* 더보기(⋯): 마우스 환경에서만 보이는 보조 버튼. 터치는 꾹 누르기만 쓴다. */
+.msg-more-btn {
+  width: var(--control-h-sm);
+  height: var(--control-h-sm);
+  padding: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .msg-more-btn {
+    display: inline-flex;
+    opacity: 0;
+  }
+
+  .msg-row:hover .msg-more-btn,
+  .msg-more-btn:focus-visible {
+    opacity: 1;
+  }
+}
+
+.msg-more-btn:hover {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
 /* 터치 기기에서는 꾹 누를 때 기본 글자 선택·콜아웃이 뜨지 않게 미리 막는다(데스크톱 선택은 그대로). */
 @media (pointer: coarse) {
   .msg-bubble {

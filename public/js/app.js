@@ -1913,6 +1913,25 @@ function renderMessagesTimeline(scrollBox, prepended = false) {
       },
       icon("reply", "icon-sm"),
     );
+    // 마우스 환경의 발견성 보조: 말풍선에 마우스를 올리면 뜨는 '⋯' 버튼도 같은 메뉴를 연다.
+    // 터치 기기에서는 숨겨 두고 꾹 누르기만 쓴다(카카오톡과 같은 방식).
+    const menuBtn = el(
+      "button",
+      {
+        type: "button",
+        className: "msg-more-btn",
+        "aria-label": `${displaySender}의 글 메뉴`,
+        "aria-haspopup": "menu",
+        title: "더보기",
+        onClick: () =>
+          openMessageActions({
+            message: m,
+            deletable: isGuest ? isMine : true,
+            scrollBox,
+          }),
+      },
+      icon("more", "icon-sm"),
+    );
     // 이름과 같은 종류 칩("부이 [부이]")은 중복이라 생략한다.
     const sameLabel = kMeta.label.replace(/\s+/g, "").toLowerCase() === String(displaySender).replace(/\s+/g, "").toLowerCase();
 
@@ -1991,7 +2010,7 @@ function renderMessagesTimeline(scrollBox, prepended = false) {
         "div",
         { className: "msg-col" },
         metaRow,
-        el("div", { className: "msg-bubble-row" }, bubble, replyBtn),
+        el("div", { className: "msg-bubble-row" }, bubble, replyBtn, menuBtn),
         moreBtn ? el("div", { className: "msg-footer-actions" }, moreBtn) : null,
       ),
     );
