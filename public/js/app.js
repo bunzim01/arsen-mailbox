@@ -320,13 +320,15 @@ async function copyMessageText(text) {
   return copied;
 }
 
-/** 터치는 450ms 꾹 누르기, 마우스는 오른쪽 단추(또는 메뉴 키)로 메뉴를 연다. 스크롤·드래그·글자 선택은 건드리지 않는다. */
-function attachBubbleActions(bubble, open) {
+/** 터치는 450ms 꾹 누르기, 마우스는 오른쪽 단추, 키보드는 답장 버튼에 초점을 두고 메뉴 키(Shift+F10)로 연다.
+ * 스크롤·드래그·글자 선택은 건드리지 않는다. */
+function attachBubbleActions(bubble, row, open) {
   let timer = null;
   let startX = 0;
   let startY = 0;
   let suppressClick = false;
   let releaseScroll = null;
+  let lastFired = 0;
 
   const stop = () => {
     if (timer !== null) {
@@ -342,6 +344,10 @@ function attachBubbleActions(bubble, open) {
 
   const fire = (x, y) => {
     stop();
+    // 안드로이드 크롬처럼 꾹 누르기와 contextmenu가 함께 오더라도 메뉴는 한 번만 된다.
+    const at = Date.now();
+    if (at - lastFired < 400) return;
+    lastFired = at;
     suppressClick = true;
     window.setTimeout(() => {
       suppressClick = false;
@@ -375,7 +381,10 @@ function attachBubbleActions(bubble, open) {
       if (timer !== null) stop();
     });
 
-  bubble.addEventListener("contextmenu", (e) => {
+  // 말풍선·답장 버튼 위에서는 오른쪽 단추 메뉴를 페이지 메뉴 대신 우리 메뉴로 바꾼다.
+  // (답장 버튼에 초점을 둔 키보드 메뉴 키도 같은 경로로 들어온다)
+  row.addEventListener("contextmenu", (e) => {
+    if (!e.target.closest(".msg-bubble, .msg-reply-btn")) return;
     e.preventDefault();
     fire(e.clientX, e.clientY);
   });
@@ -1884,17 +1893,6 @@ function renderMessagesTimeline(scrollBox, prepended = false) {
           participantNotes(matchedMember),
         );
 
-    // 꾹 누르기(터치)·오른쪽 단추(PC)로 복사·답장·삭제 메뉴를 연다.
-    attachBubbleActions(bubble, () =>
-      openMessageActions({
-        message: m,
-        sender: displaySender,
-        // 방장(공간 열쇠)은 어떤 글이든, 참가자는 내가 쓴 글만 지울 수 있다.
-        deletable: isGuest ? isMine : true,
-        scrollBox,
-      }),
-    );
-
     // 터치에서는 말풍선을 눌러 답장 버튼을 연다(링크·버튼을 누른 경우는 제외).
     bubble.addEventListener("click", (e) => {
       if (!window.matchMedia("(pointer: coarse)").matches || e.target.closest("a,button")) return;
@@ -1920,6 +1918,17 @@ function renderMessagesTimeline(scrollBox, prepended = false) {
     );
 
     scrollBox.appendChild(row);
+
+    // 꾹 누르기(터치)·오른쪽 단추(PC)·메뉴 키로 복사·답장·삭제 메뉴를 연다.
+    attachBubbleActions(bubble, row, () =>
+      openMessageActions({
+        message: m,
+        sender: displaySender,
+        // 방장(공간 열쇠)은 어떤 글이든, 참가자는 내가 쓴 글만 지울 수 있다.
+        deletable: isGuest ? isMine : true,
+        scrollBox,
+      }),
+    );
   }
 
   if (prepended) scrollBox.scrollTop = oldTop + scrollBox.scrollHeight - oldHeight;
