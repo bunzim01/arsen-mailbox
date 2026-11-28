@@ -283,6 +283,19 @@ await sleep(20);
 check("1초 넘게 지난 뒤 브라우저가 끝내면 전송", submitCount === 3, `submit=${submitCount}`);
 check("그 경우 다시 듣지 않음", engines.length === 5, `engines=${engines.length}`);
 
-const failed = results.filter((result) => !result.ok);
-console.log(`\n${results.length - failed.length}/${results.length} 통과`);
+// 5) 듣는 도중에 자동 전송을 끄면 대기 중이던 침묵 마감도 취소된다
+textarea.value = "";
+clickMic();
+await sleep(20);
+engine = lastEngine();
+engine.emit(["도중에 자동 전송을 끈 문장", true]);
+await sleep(300);
+voice.setAutoSend(false);
+await sleep(2500);
+check("대기 중 자동 전송을 끄면 마감 취소", engine.stopCalls === 0 && listening());
+check("그 경우 전송하지 않음", submitCount === 3, `submit=${submitCount}`);
+voice.stopListening();
+await sleep(20);
+
+const failed = results.filter((result) => !result.ok);console.log(`\n${results.length - failed.length}/${results.length} 통과`);
 if (failed.length) process.exitCode = 1;

@@ -174,6 +174,8 @@ export function isAutoSendOn() {
 export function setAutoSend(on) {
   settings.autoSend = Boolean(on);
   writeFlag(AUTO_SEND_KEY, settings.autoSend);
+  // 듣는 도중에 자동 전송을 끄면 대기 중이던 침묵 마감도 함께 취소한다.
+  if (!settings.autoSend) clearSilenceTimer();
   notify();
 }
 
@@ -441,6 +443,7 @@ function startListening() {
     silenceTimer = window.setTimeout(() => {
       silenceTimer = 0;
       if (silenceFired || manualStop) return;
+      if (!(settings.mode && settings.autoSend)) return;
       const current = recognition;
       if (!current || !listening) return;
       silenceFired = true;
