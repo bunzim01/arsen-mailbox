@@ -1,7 +1,7 @@
 // 아르센 우편함 v2 메인 앱 컨트롤러 (화면 1~9 라우팅 · 폴링 · 보안 수칙 통합)
 
-import { apiRequest, isAuthRefusal } from "./api.js?v=2.5.7";
-import { applyChatPreferences, notifyAssistantReply, openChatSettings, shouldSubmitMessage } from "./chat-settings.js?v=2.5.7";
+import { apiRequest, isAuthRefusal } from "./api.js?v=2.5.8";
+import { applyChatPreferences, notifyAssistantReply, openChatSettings, shouldSubmitMessage } from "./chat-settings.js?v=2.5.8";
 import {
   BRAND_NAME,
   HERO_TAGLINE,
@@ -16,7 +16,7 @@ import {
   errorMessage,
   kindMeta,
   validateMessageInput,
-} from "./constants.js?v=2.5.7";
+} from "./constants.js?v=2.5.8";
 import {
   buildAvatar,
   buildHeroIllustration,
@@ -35,7 +35,7 @@ import {
   isLongMessage,
   nowSeconds,
   refreshLiveCheckNodes,
-} from "./dom.js?v=2.5.7";
+} from "./dom.js?v=2.5.8";
 import {
   clearRoomKey,
   clearSpaceKey,
@@ -49,12 +49,11 @@ import {
   setRoomRemember,
   setSpaceKey,
   setSpaceRemember,
-} from "./keystore.js?v=2.5.7";
+} from "./keystore.js?v=2.5.8";
 import {
   createSheetManager,
   makeTwoStepButton,
   openAddParticipantSheet,
-  openBubbleActionsSheet,
   openMessageSheet,
   openMobileMembersSheet,
   openParticipantDetailSheet,
@@ -62,18 +61,18 @@ import {
   openRoomCreateSheet,
   openRoomManageSheet,
   serverParticipantStatus,
-} from "./sheets.js?v=2.5.7&history=2&maintenance=1";
-import { PARTICIPANT_FILTERS, participantNotes, participantRole, participantRoleLabel } from "./participant-avatar.js?v=2.5.7";
-import { initTheme } from "./theme.js?v=2.5.7";
-import { createImagePicker, createImageViewer, formatImageBytes, postImage } from "./images.js?v=2.5.7";
-import { createMentionPicker } from "./mention.js?v=2.5.7";
+} from "./sheets.js?v=2.5.8&history=2&maintenance=1";
+import { PARTICIPANT_FILTERS, participantNotes, participantRole, participantRoleLabel } from "./participant-avatar.js?v=2.5.8";
+import { initTheme } from "./theme.js?v=2.5.8";
+import { createImagePicker, createImageViewer, formatImageBytes, postImage } from "./images.js?v=2.5.8";
+import { createMentionPicker } from "./mention.js?v=2.5.8";
 import {
   announceNewMessages,
   buildMicButton,
   buildVoiceStatusBar,
   buildVoiceToggleButton,
   stopVoiceSession,
-} from "./voice.js?v=2.5.7";
+} from "./voice.js?v=2.5.8";
 
 initTheme();
 initViewportHeight();
@@ -363,7 +362,8 @@ function attachBubbleActions(bubble, row, open) {
     if (timer !== null) stop();
     startX = e.clientX;
     startY = e.clientY;
-    // iOS·안드로이드 기본 글자 선택 팝업이 메뉴와 겹치지 않게 누르는 동안만 선택을 막는다.
+    // 안드로이드·iOS 기본 글자 선택 팝업과 'Google 검색결과' 시트가 같이 뜨지 않게 한다.
+    window.getSelection()?.removeAllRanges();
     bubble.classList.add("is-pressing");
     const onScroll = () => stop();
     window.addEventListener("scroll", onScroll, { capture: true, passive: true });
@@ -381,11 +381,17 @@ function attachBubbleActions(bubble, row, open) {
       if (timer !== null) stop();
     });
 
+  // 터치에서는 기본 글자 선택을 아예 시작하지 않는다(데스크톱 드래그 선택은 그대로).
+  bubble.addEventListener("selectstart", (e) => {
+    if (window.matchMedia("(pointer: coarse)").matches) e.preventDefault();
+  });
+
   // 말풍선·답장 버튼 위에서는 오른쪽 단추 메뉴를 페이지 메뉴 대신 우리 메뉴로 바꾼다.
   // (답장 버튼에 초점을 둔 키보드 메뉴 키도 같은 경로로 들어온다)
   row.addEventListener("contextmenu", (e) => {
     if (!e.target.closest(".msg-bubble, .msg-reply-btn")) return;
     e.preventDefault();
+    window.getSelection()?.removeAllRanges();
     fire(e.clientX, e.clientY);
   });
 
@@ -402,53 +408,126 @@ function attachBubbleActions(bubble, row, open) {
   );
 }
 
+// 카카오톡처럼 어두운 딤 위에 뜨는 가운데 플로팅 카드 메뉴
+let messageMenuCleanup = null;
+
+function closeMessageMenu() {
+  const cleanup = messageMenuCleanup;
+  messageMenuCleanup = null;
+  if (cleanup) cleanup();
+}
+
+function openMessageMenu(items, trigger = null) {
+  closeMessageMenu();
+  const previousFocus = trigger || document.activeElement;
+  const backdrop = el("div", { className: "msg-menu-backdrop" });
+  const card = el("div", { className: "msg-menu-card", role: "menu", "aria-label": "메시지 메뉴" });
+  const buttons = items.map(({ label, iconName, danger, run }) =>
+    el(
+      "button",
+      {
+        type: "button",
+        className: `msg-menu-item${danger ? " is-danger" : ""}`,
+        role: "menuitem",
+        onClick: async (e) => {
+          e.stopPropagation();
+          closeMessageMenu();
+          await run();
+        },
+      },
+      icon(iconName, "icon-sm"),
+      el("span", { text: label }),
+    ),
+  );
+  card.append(...buttons);
+  backdrop.appendChild(card);
+  backdrop.addEventListener("click", (e) => {
+    if (e.target === backdrop) closeMessageMenu();
+  });
+  document.body.appendChild(backdrop);
+
+  const onKeyDown = (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      closeMessageMenu();
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp"].includes(e.key)) return;
+    const at = buttons.indexOf(document.activeElement);
+    if (at === -1) return;
+    e.preventDefault();
+    buttons[(at + (e.key === "ArrowDown" ? 1 : buttons.length - 1)) % buttons.length].focus({ preventScroll: true });
+  };
+  document.addEventListener("keydown", onKeyDown);
+  messageMenuCleanup = () => {
+    document.removeEventListener("keydown", onKeyDown);
+    backdrop.remove();
+    if (previousFocus && typeof previousFocus.focus === "function" && document.contains(previousFocus))
+      previousFocus.focus({ preventScroll: true });
+  };
+  // 메뉴를 열 때 남아 있던 글자 선택(파란 핸들)을 지운다.
+  window.getSelection()?.removeAllRanges();
+  buttons[0]?.focus({ preventScroll: true });
+}
+
 /** 말풍선 메뉴: 복사 / 답장 / 삭제(방장이거나 내 글일 때만) */
-function openMessageActions({ message, sender, deletable, scrollBox }) {
+function openMessageActions({ message, deletable, scrollBox }) {
   const isGuest = state.route === "guest";
   const roomId = isGuest ? state.guestRoomId : state.currentRoomId;
   if (!roomId) return;
   const auth = isGuest ? { participantKey: getRoomKey(roomId) } : { spaceKey: getSpaceKey() };
   const sGen = state.sessionGen;
   const rGen = state.roomGen;
-  openBubbleActionsSheet(sheets, {
-    sender,
-    when: `${formatDateLabel(message.created_at)} ${formatTime(message.created_at)}`,
-    text: message.text || "",
-    canDelete: deletable,
-    trigger: null,
-    onCopy: async () => {
-      const copied = await copyMessageText(message.text || "");
-      showToast(copied ? "복사했어요" : "복사할 수 없어요. 글을 길게 눌러 직접 선택해 주세요.");
+  const items = [
+    {
+      label: "복사",
+      iconName: "copy",
+      run: async () => {
+        const copied = await copyMessageText(message.text || "");
+        showToast(copied ? "복사했어요" : "복사할 수 없어요. 본문을 직접 선택해 주세요.");
+      },
     },
-    onReply: () => {
-      state.replyTo = { id: message.id, sender: message.sender };
-      syncReplyBar();
-      document.getElementById("composer-textarea")?.focus();
+    {
+      label: "답장",
+      iconName: "reply",
+      run: () => {
+        state.replyTo = { id: message.id, sender: message.sender };
+        syncReplyBar();
+        document.getElementById("composer-textarea")?.focus();
+      },
     },
-    onDelete: async () => {
-      if (!window.confirm("이 글을 삭제할까요?")) return;
-      try {
-        await apiRequest(`/api/rooms/${encodeURIComponent(roomId)}/messages/${message.id}`, {
-          ...auth,
-          method: "DELETE",
-        });
-      } catch (err) {
-        if (isAuthRefusal(err)) {
-          handleDefinitiveAuthRefusal(err, isGuest);
+  ];
+  if (deletable) {
+    items.push({
+      label: "삭제",
+      iconName: "trash",
+      danger: true,
+      run: async () => {
+        if (!window.confirm("이 글을 삭제할까요?")) return;
+        try {
+          await apiRequest(`/api/rooms/${encodeURIComponent(roomId)}/messages/${message.id}`, {
+            ...auth,
+            method: "DELETE",
+          });
+        } catch (err) {
+          if (isAuthRefusal(err)) {
+            handleDefinitiveAuthRefusal(err, isGuest);
+            return;
+          }
+          showToast(errorMessage(err));
           return;
         }
-        showToast(errorMessage(err));
-        return;
-      }
-      if (sGen !== state.sessionGen || rGen !== state.roomGen) return;
-      state.messages = state.messages.filter((m) => m.id !== message.id);
-      imageViewer.forget(message.id);
-      const box = scrollBox?.isConnected ? scrollBox : document.getElementById("messages-scroll-box");
-      if (box) renderMessagesTimeline(box);
-      showToast("삭제했어요");
-      await pollCurrentRoom(true, true);
-    },
-  });
+        if (sGen !== state.sessionGen || rGen !== state.roomGen) return;
+        state.messages = state.messages.filter((m) => m.id !== message.id);
+        imageViewer.forget(message.id);
+        const box = scrollBox?.isConnected ? scrollBox : document.getElementById("messages-scroll-box");
+        if (box) renderMessagesTimeline(box);
+        showToast("삭제했어요");
+        await pollCurrentRoom(true, true);
+      },
+    });
+  }
+  openMessageMenu(items);
 }
 
 let turnstileLoading;
@@ -1923,8 +2002,8 @@ function renderMessagesTimeline(scrollBox, prepended = false) {
     attachBubbleActions(bubble, row, () =>
       openMessageActions({
         message: m,
-        sender: displaySender,
-        // 방장(공간 열쇠)은 어떤 글이든, 참가자는 내가 쓴 글만 지울 수 있다.
+        // 공간 열쇠로 들어온 방장 화면에서는 어떤 참가자의 글이든 삭제를 보여 준다.
+        // 초대 링크(참가자 열쇠)로 들어온 화면에서는 내가 쓴 글에만 보여 준다.
         deletable: isGuest ? isMine : true,
         scrollBox,
       }),

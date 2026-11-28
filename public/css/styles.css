@@ -1212,52 +1212,51 @@ label {
   margin-bottom: var(--sp-2);
 }
 
-/* 꾹 누르는 동안만 글자 선택·기본 콜아웃을 막는다(스크롤·글자 선택은 그대로). */
+/* 터치 기기에서는 꾹 누를 때 기본 글자 선택·콜아웃이 뜨지 않게 미리 막는다(데스크톱 선택은 그대로). */
+@media (pointer: coarse) {
+  .msg-bubble {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
+
+/* 꾹 누르는 동안만 선택을 막고 살짝 톤을 낮춘다. */
 .msg-bubble.is-pressing {
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
-  background: var(--surface-subtle);
-}
-
-.msg-row.is-mine .msg-bubble.is-pressing {
-  background: var(--accent-soft);
   filter: brightness(0.97);
 }
 
-/* 글 메뉴(복사·답장·삭제) · 복사 알림 */
-.bubble-menu-meta {
-  margin: 0;
-  overflow-wrap: anywhere;
+/* 글 메뉴(복사·답장·삭제) · 복사 알림 — 카카오톡처럼 딤 위 가운데 플로팅 카드 */
+.msg-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: var(--backdrop);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-6);
 }
 
-.bubble-menu-excerpt {
-  margin: 0;
-  padding: var(--sp-3);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line);
-  background: var(--surface-subtle);
-  color: var(--muted);
-  font-size: var(--fs-13);
-  line-height: var(--lh-snug);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  overflow: hidden;
-}
-
-.bubble-menu {
+.msg-menu-card {
+  width: min(272px, 100%);
+  padding: var(--sp-2);
   display: flex;
   flex-direction: column;
-  gap: var(--sp-1);
+  gap: 2px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-float);
 }
 
-.bubble-menu-item {
+.msg-menu-item {
   width: 100%;
-  min-height: var(--control-h);
-  padding: var(--sp-2) var(--sp-3);
+  min-height: 52px;
+  padding: var(--sp-3) var(--sp-4);
   display: flex;
   align-items: center;
   gap: var(--sp-3);
@@ -1265,23 +1264,23 @@ label {
   border-radius: var(--radius);
   background: transparent;
   color: var(--text);
-  font-size: var(--fs-15);
+  font-size: var(--fs-16);
   font-weight: 500;
   text-align: left;
   cursor: pointer;
 }
 
-.bubble-menu-item:hover,
-.bubble-menu-item:focus-visible {
+.msg-menu-item:hover,
+.msg-menu-item:focus-visible {
   background: var(--surface-subtle);
 }
 
-.bubble-menu-item.is-danger {
+.msg-menu-item.is-danger {
   color: var(--danger);
 }
 
-.bubble-menu-item.is-danger:hover,
-.bubble-menu-item.is-danger:focus-visible {
+.msg-menu-item.is-danger:hover,
+.msg-menu-item.is-danger:focus-visible {
   background: var(--danger-soft);
 }
 

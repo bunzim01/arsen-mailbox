@@ -8,8 +8,8 @@ import {
   avatarPresetSource,
   kindMeta,
   resolveIntervalMinutes,
-} from "./constants.js?v=2.5.7";
-import { applyTheme, getThemeMode, onThemeChange } from "./theme.js?v=2.5.7";
+} from "./constants.js?v=2.5.8";
+import { applyTheme, getThemeMode, onThemeChange } from "./theme.js?v=2.5.8";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
