@@ -1,7 +1,7 @@
 // 아르센 우편함 v2 메인 앱 컨트롤러 (화면 1~9 라우팅 · 폴링 · 보안 수칙 통합)
 
-import { apiRequest, isAuthRefusal } from "./api.js?v=2.4.1";
-import { applyChatPreferences, notifyAssistantReply, openChatSettings, shouldSubmitMessage } from "./chat-settings.js?v=2.4.1";
+import { apiRequest, isAuthRefusal } from "./api.js?v=2.5.0";
+import { applyChatPreferences, notifyAssistantReply, openChatSettings, shouldSubmitMessage } from "./chat-settings.js?v=2.5.0";
 import {
   BRAND_NAME,
   HERO_TAGLINE,
@@ -16,7 +16,7 @@ import {
   errorMessage,
   kindMeta,
   validateMessageInput,
-} from "./constants.js?v=2.4.1";
+} from "./constants.js?v=2.5.0";
 import {
   buildAvatar,
   buildHeroIllustration,
@@ -34,7 +34,7 @@ import {
   isLongMessage,
   nowSeconds,
   refreshLiveCheckNodes,
-} from "./dom.js?v=2.4.1";
+} from "./dom.js?v=2.5.0";
 import {
   clearRoomKey,
   clearSpaceKey,
@@ -48,7 +48,7 @@ import {
   setRoomRemember,
   setSpaceKey,
   setSpaceRemember,
-} from "./keystore.js?v=2.4.1";
+} from "./keystore.js?v=2.5.0";
 import {
   createSheetManager,
   makeTwoStepButton,
@@ -60,10 +60,17 @@ import {
   openRoomCreateSheet,
   openRoomManageSheet,
   serverParticipantStatus,
-} from "./sheets.js?v=2.4.1&history=2&maintenance=1";
-import { PARTICIPANT_FILTERS, participantNotes, participantRole, participantRoleLabel } from "./participant-avatar.js?v=2.4.1";
-import { initTheme } from "./theme.js?v=2.4.1";
-import { createImagePicker, createImageViewer, formatImageBytes, postImage } from "./images.js?v=2.4.1";
+} from "./sheets.js?v=2.5.0&history=2&maintenance=1";
+import { PARTICIPANT_FILTERS, participantNotes, participantRole, participantRoleLabel } from "./participant-avatar.js?v=2.5.0";
+import { initTheme } from "./theme.js?v=2.5.0";
+import { createImagePicker, createImageViewer, formatImageBytes, postImage } from "./images.js?v=2.5.0";
+import {
+  announceNewMessages,
+  buildMicButton,
+  buildVoiceStatusBar,
+  buildVoiceToggleButton,
+  stopVoiceSession,
+} from "./voice.js?v=2.5.0";
 
 initTheme();
 applyChatPreferences();
@@ -224,6 +231,7 @@ function handleDefinitiveAuthRefusal(err, isGuest = false) {
 /** 방 단위 확정 거절(404 not_found 등) 시 해당 방 본문·참가자 캐시 즉시 파기 */
 function wipeCurrentRoomCache(err) {
   bumpRoomGen();
+  stopVoiceSession();
   resetImages();
   state.messages = [];
   state.questions.clear();
@@ -1026,6 +1034,7 @@ async function loadSpaceBootstrap() {
 
 function resetRoomView(roomId) {
   bumpRoomGen();
+  stopVoiceSession();
   resetImages();
   stopTimers();
   state.currentRoomId = roomId;
@@ -1160,7 +1169,10 @@ async function pollCurrentRoom(initial = false, refreshOverview = false) {
         (!tracked.has(m.reply_to) || accepted.has(m.id)));
       if (replies.length) notifyAssistantReply(roomId, replies.at(-1).id);
     }
-    if (newMessages.length) state.lastInputAt = Date.now();
+    if (newMessages.length) {
+      state.lastInputAt = Date.now();
+      announceNewMessages(roomId, newMessages, { isOwn: isOwnMessage });
+    }
     if (!msgData.more) state.notificationsArmed = true;
 
     state.offline = false;
@@ -1471,6 +1483,20 @@ function renderRoomListItems(listBox) {
     );
     listBox.appendChild(card);
   }
+}
+
+/** 음성 읽기에서 내가 쓴 글(대신 올림 포함)을 거르는 판별 — 화면의 '내 글' 규칙과 같다 */
+function isOwnMessage(message) {
+  if (!message || message.relay_label) return true;
+  if (state.route === "guest") {
+    const meId = state.guestMeta.meId;
+    const meName = state.guestMeta.meName;
+    if (meId && message.participant_id === meId) return true;
+    if (!message.participant_id && meName && message.sender === meName) return true;
+    return false;
+  }
+  const owner = currentParticipants().find((p) => p.is_owner);
+  return Boolean(owner && message.participant_id === owner.participant_id);
 }
 
 function renderMessagesTimeline(scrollBox, prepended = false) {
@@ -2234,9 +2260,10 @@ function buildComposer({ isGuest }) {
       },
     },
     el("div", { id: "composer-reply-bar", className: "reply-bar", hidden: true }),
+    buildVoiceStatusBar(),
     imagePicker.bar,
     el("div", { className: "composer-row", role: "group", "aria-label": "메시지 작성" },
-      ...imagePicker.buttons, relayBtn, textarea, sendBtn),
+      ...imagePicker.buttons, relayBtn, textarea, buildMicButton(), sendBtn),
     shortcutHint,
     imagePicker.status,
     feedback,
@@ -2870,6 +2897,7 @@ function renderOwnerApp() {
         ? el(
             "div",
             { className: "chat-header-right" },
+            buildVoiceToggleButton(),
             // 데스크톱에서는 좌측 상단의 같은 설정 버튼이 있으므로 모바일에서만 둔다.
             buildChatSettingsButton(false, "채팅 설정", "mobile-only"),
             el(
@@ -3141,6 +3169,7 @@ function renderGuestRoomApp() {
       el(
         "div",
         { className: "chat-header-right" },
+        buildVoiceToggleButton(),
         el("button", { type: "button", className: "icon-btn", "aria-label": "참가자 시트 열기",
           onClick: async (e) => {
             const trigger = e.currentTarget;

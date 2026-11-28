@@ -7,8 +7,8 @@ import {
   SENSITIVE_PATTERN,
   kindMeta,
   resolveIntervalMinutes,
-} from "./constants.js?v=2.4.1";
-import { applyTheme, getThemeMode, onThemeChange } from "./theme.js?v=2.4.1";
+} from "./constants.js?v=2.5.0";
+import { applyTheme, getThemeMode, onThemeChange } from "./theme.js?v=2.5.0";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -171,6 +171,21 @@ const ICON_PATHS = {
     ["circle", { cx: 9.5, cy: 12.5, r: 0.9, fill: "currentColor" }],
     ["circle", { cx: 14.5, cy: 12.5, r: 0.9, fill: "currentColor" }],
     ["path", { d: "M9.5 15.5C10.5 16.3 13.5 16.3 14.5 15.5" }],
+  ],
+  // 음성 대화 모드 · 마이크 · 읽기 중지
+  voice: [
+    ["path", { d: "M4 10V14H7L11 17V7L7 10H4Z" }],
+    ["path", { d: "M14.5 9.5C15.7 10.8 15.7 13.2 14.5 14.5" }],
+    ["path", { d: "M17.3 7C19.9 9.7 19.9 14.3 17.3 17" }],
+  ],
+  mic: [
+    ["rect", { x: 9, y: 3, width: 6, height: 11, rx: 3 }],
+    ["path", { d: "M6 11.5C6 15 8.7 17.5 12 17.5C15.3 17.5 18 15 18 11.5" }],
+    ["path", { d: "M12 17.5V21" }],
+    ["path", { d: "M9 21H15" }],
+  ],
+  stop: [
+    ["rect", { x: 7, y: 7, width: 10, height: 10, rx: 2 }],
   ],
 };
 
