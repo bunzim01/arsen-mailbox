@@ -73,4 +73,4 @@ export async function avatarThumbnail(file) {
     bitmap.close();
   }
 }
-import { el } from "./dom.js?v=2.5.6";
+import { el } from "./dom.js?v=2.5.7";

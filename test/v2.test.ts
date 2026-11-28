@@ -68,7 +68,14 @@ type Reply = {
     last_read_at: number | null;
     last_seen_at: number | null;
   }[];
-  messages: { id: number; text: string; participant_id: string; relayed_for: string | null; relay_label: string | null }[];
+  messages: {
+    id: number;
+    text: string;
+    participant_id: string;
+    relayed_for: string | null;
+    relay_label: string | null;
+    reply_to: number | null;
+  }[];
 };
 function call(path: string, method = "GET", key?: string, body?: unknown, bindings: Env = local) {
   const headers: Record<string, string> = { "content-type": "application/json" };
@@ -1771,6 +1778,65 @@ describe("v2.2 scoped conversations", () => {
       .toContainEqual(expect.objectContaining({question_id:oldQuestion.id,participant_id:seat.participant_id,reply_id:oldReply.id}));
     await ok(call(path,"PATCH",owner.key,{role_note:"",device_label:null}));
     expect(await get()).toMatchObject({ai_type:"vooy",role_note:null,device_label:null,name:"부이 업무 비서"});
+  });
+
+  it("deletes only what the key owns: the room owner any text, a participant its own", async () => {
+    const owner = await ok(signup());
+    const otherSpace = await ok(signup());
+    const r = await room(owner.key);
+    const path = pathOf(r.room_id) + "/messages";
+    const me = await member(r.room_id, owner.key, "사람", "human");
+    const peer = await member(r.room_id, owner.key, "둘째 사람", "human");
+    const mine = await ok(call(path, "POST", me.key, { text: "내가 쓴 글" }));
+    const theirs = await ok(call(path, "POST", peer.key, { text: "남이 쓴 글" }));
+    await denied(call(path + "/" + theirs.id, "DELETE", me.key), 403, "forbidden");
+    await ok(call(path + "/" + mine.id, "DELETE", me.key));
+    expect((await ok(call(path + "?since=0", "GET", owner.key))).messages.map((m) => m.id)).toEqual([theirs.id]);
+    await ok(call(path + "/" + theirs.id, "DELETE", owner.key));
+    expect((await ok(call(path + "?since=0", "GET", owner.key))).messages).toEqual([]);
+    await denied(call(path + "/" + theirs.id, "DELETE", owner.key), 404, "not_found");
+    await denied(call(path + "/999999", "DELETE", owner.key), 404, "not_found");
+    await denied(call(path + "/abc", "DELETE", owner.key), 400, "invalid");
+    const outsider = await member((await room(otherSpace.key)).room_id, otherSpace.key, "남의 방 사람", "human");
+    await denied(call(path + "/" + mine.id, "DELETE", outsider.key), 403, "forbidden");
+    await denied(call(path + "/" + mine.id, "DELETE", otherSpace.key), 404, "not_found");
+    await denied(call(path + "/" + mine.id, "DELETE"), 401, "unauthorized");
+  });
+
+  it("clears reply references and question state left by a deleted message", async () => {
+    const owner = await ok(signup());
+    const r = await room(owner.key);
+    const path = pathOf(r.room_id) + "/messages";
+    const me = await member(r.room_id, owner.key, "사람", "human");
+    const aide = await member(r.room_id, owner.key, "피클", "assistant", "get");
+    const question = await ok(call(path, "POST", me.key, { text: "피클: 오늘 일정 알려줘" }));
+    const answer = await ok(call(path, "POST", aide.key, { text: "일정 답니다.", reply_to: question.id }));
+    expect((await ok(call(path + "?since=0", "GET", owner.key))).questions).toContainEqual(
+      expect.objectContaining({ question_id: question.id, participant_id: aide.participant_id }),
+    );
+    await ok(call(path + "/" + question.id, "DELETE", owner.key));
+    const after = await ok(call(path + "?since=0", "GET", owner.key));
+    expect(after.messages.map((m) => m.id)).toEqual([answer.id]);
+    expect(after.messages[0].reply_to).toBeNull();
+    expect(after.questions).toEqual([]);
+    expect(await db.prepare("SELECT count(*) AS n FROM question_targets WHERE question_id=? OR reply_id=?")
+      .bind(question.id, question.id).first("n")).toBe(0);
+    // 답장을 지워도 그 질문의 다른 답변은 그대로 남는다.
+    await ok(call(path + "/" + answer.id, "DELETE", owner.key));
+    expect((await ok(call(path + "?since=0", "GET", owner.key))).messages).toEqual([]);
+  });
+
+  it("deletes month-old text a long-retention space would otherwise keep", async () => {
+    const owner = await ok(signup());
+    const r = await room(owner.key);
+    const path = pathOf(r.room_id) + "/messages";
+    await ok(call("/api/me", "PATCH", owner.key, { retention_days: null }));
+    const old = await ok(call(path, "POST", owner.key, { text: "보관 기간이 긴 공간의 오래된 글" }));
+    await db.prepare("UPDATE messages SET created_at=unixepoch()-40*86400 WHERE id=?").bind(old.id).run();
+    await ok(call(path + "/" + old.id, "DELETE", owner.key));
+    expect(await db.prepare("SELECT count(*) AS n FROM messages WHERE id=?").bind(old.id).first("n")).toBe(0);
+    // 정리 작업이 쓰는 표시가 남아 보관 정책을 흔들지 않는다.
+    expect(await db.prepare("SELECT count(*) AS n FROM explicit_room_deletion").first("n")).toBe(0);
   });
 
   it("fails closed if retention changes between fetching a page and committing its read position", async () => {

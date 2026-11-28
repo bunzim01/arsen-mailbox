@@ -232,6 +232,54 @@ async function messages(request: Request, env: Env, url: URL, room: string, body
   return json({ ok: true, id });
 }
 
+/** 공간 열쇠(방장)는 방 안의 어떤 글도, 참가자 열쇠는 자기가 쓴 글만 지운다.
+ * 답장 참조는 NULL로 풀고, 그 글을 가리키던 이미지·질문 연결도 같은 트랜잭션에서 정리한다.
+ * (30일이 지난 글도 보관 기간이 긴 공간에서 조용히 무시되지 않도록 explicit_room_deletion 표시를 쓴다) */
+async function deleteMessage(request: Request, env: Env, room: string, messageId: string, space?: Space) {
+  const id = imageMessageId(messageId);
+  const who = await messageActor(request, env, room, space);
+  const db = env.DB;
+  const now = nowSeconds();
+  const target = await db.prepare(
+    "SELECT m.participant_id,EXISTS(SELECT 1 FROM message_images i WHERE i.message_id=m.id) AS has_image," +
+      "(SELECT count(*) FROM messages c WHERE c.reply_to=m.id AND c.room_id=m.room_id) AS replies" +
+      " FROM messages m WHERE m.id=? AND m.room_id=?",
+  )
+    .bind(id, room)
+    .first<{ participant_id: string; has_image: number; replies: number }>();
+  if (!target) throw new Refused("not_found");
+  // 참가자는 자기 글만 지울 수 있다(남의 글은 존재 여부를 알리지 않고 403).
+  if (!space && target.participant_id !== who.id) throw new Refused("forbidden");
+  // 이 글이 사라진 뒤에만 답장·이미지·질문 연결을 손대게 하는 조건(경합에서도 남의 글은 건드리지 않는다).
+  const gone = "NOT EXISTS(SELECT 1 FROM messages WHERE id=?1)";
+  const cost = 32 + 8 * Number(target.replies) + 12 * Number(target.has_image);
+  const scope = spaceLimit(db, who.space_id!, now, Boolean(who.space_guard), cost, STOP_MUTATIONS,
+    spaceDailyWriteLimit(env.SPACE_DAILY_WRITE_LIMIT));
+  const head = [
+    space?.guard ?? guestRoomGuard(db, who),
+    retentionGuard(db, who.space_id!, who.retention_days, who.retention_rev),
+    ...scope.guards,
+    ...scope.updates,
+    // 보관 기간이 긴 공간에서 오래된 글도 이번 명시적 삭제는 지나가게 한다(같은 트랜잭션에서 표시를 지운다).
+    db.prepare("INSERT OR IGNORE INTO explicit_room_deletion(room_id) VALUES(?1)").bind(room),
+  ];
+  const remove = db.prepare(
+    "DELETE FROM messages WHERE id=?1 AND room_id=?2" + (space ? "" : " AND participant_id=?3") + " RETURNING id",
+  ).bind(id, room, ...(space ? [] : [who.id]));
+  const removeIndex = head.length;
+  const results = await db.batch([
+    ...head,
+    remove,
+    db.prepare("DELETE FROM message_images WHERE message_id=?1 AND room_id=?2 AND " + gone).bind(id, room),
+    db.prepare("UPDATE question_targets SET reply_id=NULL WHERE reply_id=?1 AND " + gone).bind(id),
+    db.prepare("DELETE FROM question_targets WHERE question_id=?1 AND " + gone).bind(id),
+    db.prepare("UPDATE messages SET reply_to=NULL WHERE reply_to=?1 AND room_id=?2 AND " + gone).bind(id, room),
+    db.prepare("DELETE FROM explicit_room_deletion WHERE room_id=?1").bind(room),
+  ]).catch(e => spaceRateError(db, who.space_id!, now, e));
+  if (!results[removeIndex].results.length) throw new Refused("not_found");
+  return json({ deleted: true, id });
+}
+
 async function mySpace(env: Env, space: Space, action: string, method: string, body: Body) {
   const db = env.DB;
   const { id, guard } = space;
@@ -614,6 +662,7 @@ export async function api(request: Request, env: Env, url: URL) {
   const [root, room, part, ...tail] = action.split("/");
   const imageUpload = root === "rooms" && !!room && part === "image" && !tail.length && method === "POST";
   const imageDownload = root === "rooms" && !!room && part === "image" && tail.length === 1 && method === "GET";
+  const messageDelete = root === "rooms" && !!room && part === "messages" && tail.length === 1 && method === "DELETE";
   const body = imageUpload || ["GET", "HEAD"].includes(method) ? {} : await readBody(request);
   if ("k" in body || "key" in body) throw new Refused("invalid");
   if (["spaces", "spaces/recover"].includes(action) && method === "POST") {
@@ -626,7 +675,7 @@ export async function api(request: Request, env: Env, url: URL) {
       (root === "rooms" && !!room && part === "participants" && tail.length === 2 && tail[1] === "revoke"));
   const messageRoute = root === "rooms" && Boolean(room) && part === "messages" && !tail.length && ["POST", "GET"].includes(method);
   const bulkWrite = method === "POST" && action === "me/participants/revoke-all" ||
-    method === "DELETE" && (action === "me" || root === "rooms" && Boolean(room) && part === undefined);
+    method === "DELETE" && (action === "me" || root === "rooms" && Boolean(room) && part === undefined) || messageDelete;
   const roomList = action === "rooms" && method === "GET";
   const exportRoute = root === "rooms" && room && part === "export" && method === "GET" && !tail.length;
   const rosterRoute = root === "rooms" && room && part === "participants" && method === "GET" && !tail.length;
@@ -649,6 +698,7 @@ export async function api(request: Request, env: Env, url: URL) {
   }
   if (messageRoute)
     return messages(request, env, url, room, body, space);
+  if (messageDelete) return deleteMessage(request, env, room, tail[0], space);
   if (!space && memberKey && root === "rooms" && room && ["export", "avatars", "participants"].includes(part) &&
       method === "GET" && !tail.length) {
     const who = await authenticate(env, request, room, request.headers.get("x-mailbox-key"), "read", false, readCost);

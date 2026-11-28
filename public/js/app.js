@@ -1,7 +1,7 @@
 // 아르센 우편함 v2 메인 앱 컨트롤러 (화면 1~9 라우팅 · 폴링 · 보안 수칙 통합)
 
-import { apiRequest, isAuthRefusal } from "./api.js?v=2.5.6";
-import { applyChatPreferences, notifyAssistantReply, openChatSettings, shouldSubmitMessage } from "./chat-settings.js?v=2.5.6";
+import { apiRequest, isAuthRefusal } from "./api.js?v=2.5.7";
+import { applyChatPreferences, notifyAssistantReply, openChatSettings, shouldSubmitMessage } from "./chat-settings.js?v=2.5.7";
 import {
   BRAND_NAME,
   HERO_TAGLINE,
@@ -16,7 +16,7 @@ import {
   errorMessage,
   kindMeta,
   validateMessageInput,
-} from "./constants.js?v=2.5.6";
+} from "./constants.js?v=2.5.7";
 import {
   buildAvatar,
   buildHeroIllustration,
@@ -35,7 +35,7 @@ import {
   isLongMessage,
   nowSeconds,
   refreshLiveCheckNodes,
-} from "./dom.js?v=2.5.6";
+} from "./dom.js?v=2.5.7";
 import {
   clearRoomKey,
   clearSpaceKey,
@@ -49,11 +49,12 @@ import {
   setRoomRemember,
   setSpaceKey,
   setSpaceRemember,
-} from "./keystore.js?v=2.5.6";
+} from "./keystore.js?v=2.5.7";
 import {
   createSheetManager,
   makeTwoStepButton,
   openAddParticipantSheet,
+  openBubbleActionsSheet,
   openMessageSheet,
   openMobileMembersSheet,
   openParticipantDetailSheet,
@@ -61,18 +62,18 @@ import {
   openRoomCreateSheet,
   openRoomManageSheet,
   serverParticipantStatus,
-} from "./sheets.js?v=2.5.6&history=2&maintenance=1";
-import { PARTICIPANT_FILTERS, participantNotes, participantRole, participantRoleLabel } from "./participant-avatar.js?v=2.5.6";
-import { initTheme } from "./theme.js?v=2.5.6";
-import { createImagePicker, createImageViewer, formatImageBytes, postImage } from "./images.js?v=2.5.6";
-import { createMentionPicker } from "./mention.js?v=2.5.6";
+} from "./sheets.js?v=2.5.7&history=2&maintenance=1";
+import { PARTICIPANT_FILTERS, participantNotes, participantRole, participantRoleLabel } from "./participant-avatar.js?v=2.5.7";
+import { initTheme } from "./theme.js?v=2.5.7";
+import { createImagePicker, createImageViewer, formatImageBytes, postImage } from "./images.js?v=2.5.7";
+import { createMentionPicker } from "./mention.js?v=2.5.7";
 import {
   announceNewMessages,
   buildMicButton,
   buildVoiceStatusBar,
   buildVoiceToggleButton,
   stopVoiceSession,
-} from "./voice.js?v=2.5.6";
+} from "./voice.js?v=2.5.7";
 
 initTheme();
 initViewportHeight();
@@ -269,6 +270,176 @@ function downloadTextFile(filename, content) {
   a.click();
   a.remove();
   window.setTimeout(() => URL.revokeObjectURL(objUrl), 1000);
+}
+
+// ---- 말풍선 꾹 누르기(복사·답장·삭제) --------------------------------------------------------------
+const LONG_PRESS_MS = 450;
+const LONG_PRESS_MOVE_PX = 10;
+let toastTimer = null;
+
+/** 화면 아래에 잠깐 뜨는 알림(복사했어요 / 삭제했어요) */
+function showToast(text) {
+  let host = document.getElementById("app-toast-host");
+  if (!host) {
+    host = el("div", { id: "app-toast-host", className: "app-toast-host", role: "status", "aria-live": "polite" });
+    document.body.appendChild(host);
+  }
+  clearNode(host);
+  host.appendChild(el("div", { className: "app-toast", text }));
+  if (toastTimer !== null) window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    clearNode(host);
+    toastTimer = null;
+  }, 2200);
+}
+
+/** 클립보드 API가 막힌 브라우저(카톡 인앱·구형 사파리)에서는 숨은 입력상자로 복사한다. */
+async function copyMessageText(text) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // 권한 거절·보안 컨텍스트 아님 → 아래 대체 경로
+  }
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.className = "copy-fallback";
+  document.body.appendChild(area);
+  let copied = false;
+  try {
+    area.select();
+    area.setSelectionRange(0, area.value.length);
+    copied = document.execCommand("copy");
+  } catch {
+    copied = false;
+  }
+  area.remove();
+  return copied;
+}
+
+/** 터치는 450ms 꾹 누르기, 마우스는 오른쪽 단추(또는 메뉴 키)로 메뉴를 연다. 스크롤·드래그·글자 선택은 건드리지 않는다. */
+function attachBubbleActions(bubble, open) {
+  let timer = null;
+  let startX = 0;
+  let startY = 0;
+  let suppressClick = false;
+  let releaseScroll = null;
+
+  const stop = () => {
+    if (timer !== null) {
+      window.clearTimeout(timer);
+      timer = null;
+    }
+    bubble.classList.remove("is-pressing");
+    if (releaseScroll) {
+      releaseScroll();
+      releaseScroll = null;
+    }
+  };
+
+  const fire = (x, y) => {
+    stop();
+    suppressClick = true;
+    window.setTimeout(() => {
+      suppressClick = false;
+    }, 700);
+    navigator.vibrate?.(8);
+    open({ x, y });
+  };
+
+  bubble.addEventListener("pointerdown", (e) => {
+    // 마우스 왼쪽 단추·글자 선택은 그대로 둔다(우클릭은 contextmenu가 맡는다).
+    if (e.pointerType === "mouse" || e.button !== 0) return;
+    if (e.target.closest("a,button")) return;
+    if (timer !== null) stop();
+    startX = e.clientX;
+    startY = e.clientY;
+    // iOS·안드로이드 기본 글자 선택 팝업이 메뉴와 겹치지 않게 누르는 동안만 선택을 막는다.
+    bubble.classList.add("is-pressing");
+    const onScroll = () => stop();
+    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    releaseScroll = () => window.removeEventListener("scroll", onScroll, { capture: true });
+    timer = window.setTimeout(() => fire(startX, startY), LONG_PRESS_MS);
+  });
+
+  bubble.addEventListener("pointermove", (e) => {
+    if (timer === null) return;
+    if (Math.abs(e.clientX - startX) > LONG_PRESS_MOVE_PX || Math.abs(e.clientY - startY) > LONG_PRESS_MOVE_PX) stop();
+  });
+
+  for (const type of ["pointerup", "pointercancel", "pointerleave"])
+    bubble.addEventListener(type, () => {
+      if (timer !== null) stop();
+    });
+
+  bubble.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    fire(e.clientX, e.clientY);
+  });
+
+  // 꾹 누르기를 마친 뒤 따라오는 클릭이 답장 버튼을 다시 여는 일을 막는다.
+  bubble.addEventListener(
+    "click",
+    (e) => {
+      if (!suppressClick) return;
+      e.preventDefault();
+      e.stopPropagation();
+      suppressClick = false;
+    },
+    true,
+  );
+}
+
+/** 말풍선 메뉴: 복사 / 답장 / 삭제(방장이거나 내 글일 때만) */
+function openMessageActions({ message, sender, deletable, scrollBox }) {
+  const isGuest = state.route === "guest";
+  const roomId = isGuest ? state.guestRoomId : state.currentRoomId;
+  if (!roomId) return;
+  const auth = isGuest ? { participantKey: getRoomKey(roomId) } : { spaceKey: getSpaceKey() };
+  const sGen = state.sessionGen;
+  const rGen = state.roomGen;
+  openBubbleActionsSheet(sheets, {
+    sender,
+    when: `${formatDateLabel(message.created_at)} ${formatTime(message.created_at)}`,
+    text: message.text || "",
+    canDelete: deletable,
+    trigger: null,
+    onCopy: async () => {
+      const copied = await copyMessageText(message.text || "");
+      showToast(copied ? "복사했어요" : "복사할 수 없어요. 글을 길게 눌러 직접 선택해 주세요.");
+    },
+    onReply: () => {
+      state.replyTo = { id: message.id, sender: message.sender };
+      syncReplyBar();
+      document.getElementById("composer-textarea")?.focus();
+    },
+    onDelete: async () => {
+      if (!window.confirm("이 글을 삭제할까요?")) return;
+      try {
+        await apiRequest(`/api/rooms/${encodeURIComponent(roomId)}/messages/${message.id}`, {
+          ...auth,
+          method: "DELETE",
+        });
+      } catch (err) {
+        if (isAuthRefusal(err)) {
+          handleDefinitiveAuthRefusal(err, isGuest);
+          return;
+        }
+        showToast(errorMessage(err));
+        return;
+      }
+      if (sGen !== state.sessionGen || rGen !== state.roomGen) return;
+      state.messages = state.messages.filter((m) => m.id !== message.id);
+      imageViewer.forget(message.id);
+      const box = scrollBox?.isConnected ? scrollBox : document.getElementById("messages-scroll-box");
+      if (box) renderMessagesTimeline(box);
+      showToast("삭제했어요");
+      await pollCurrentRoom(true, true);
+    },
+  });
 }
 
 let turnstileLoading;
@@ -1712,6 +1883,17 @@ function renderMessagesTimeline(scrollBox, prepended = false) {
           el("time", { text: formatTime(m.created_at) }),
           participantNotes(matchedMember),
         );
+
+    // 꾹 누르기(터치)·오른쪽 단추(PC)로 복사·답장·삭제 메뉴를 연다.
+    attachBubbleActions(bubble, () =>
+      openMessageActions({
+        message: m,
+        sender: displaySender,
+        // 방장(공간 열쇠)은 어떤 글이든, 참가자는 내가 쓴 글만 지울 수 있다.
+        deletable: isGuest ? isMine : true,
+        scrollBox,
+      }),
+    );
 
     // 터치에서는 말풍선을 눌러 답장 버튼을 연다(링크·버튼을 누른 경우는 제외).
     bubble.addEventListener("click", (e) => {

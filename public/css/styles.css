@@ -1212,6 +1212,113 @@ label {
   margin-bottom: var(--sp-2);
 }
 
+/* 꾹 누르는 동안만 글자 선택·기본 콜아웃을 막는다(스크롤·글자 선택은 그대로). */
+.msg-bubble.is-pressing {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  background: var(--surface-subtle);
+}
+
+.msg-row.is-mine .msg-bubble.is-pressing {
+  background: var(--accent-soft);
+  filter: brightness(0.97);
+}
+
+/* 글 메뉴(복사·답장·삭제) · 복사 알림 */
+.bubble-menu-meta {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.bubble-menu-excerpt {
+  margin: 0;
+  padding: var(--sp-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-size: var(--fs-13);
+  line-height: var(--lh-snug);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.bubble-menu {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.bubble-menu-item {
+  width: 100%;
+  min-height: var(--control-h);
+  padding: var(--sp-2) var(--sp-3);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-15);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.bubble-menu-item:hover,
+.bubble-menu-item:focus-visible {
+  background: var(--surface-subtle);
+}
+
+.bubble-menu-item.is-danger {
+  color: var(--danger);
+}
+
+.bubble-menu-item.is-danger:hover,
+.bubble-menu-item.is-danger:focus-visible {
+  background: var(--danger-soft);
+}
+
+/* 클립보드 API가 막힌 환경에서만 쓰는 숨은 입력상자 */
+.copy-fallback {
+  position: fixed;
+  left: -9999px;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.app-toast-host {
+  position: fixed;
+  left: 50%;
+  bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: min(360px, calc(100vw - 32px));
+  pointer-events: none;
+}
+
+.app-toast {
+  padding: 10px var(--sp-4);
+  border-radius: var(--radius);
+  background: var(--text);
+  color: var(--bg);
+  font-size: var(--fs-13);
+  line-height: var(--lh-snug);
+  box-shadow: var(--shadow-float);
+}
+
 .msg-body {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

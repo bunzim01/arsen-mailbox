@@ -1,5 +1,5 @@
-import { createImagePicker } from "./images.js?v=2.5.6";
-import { assistantDefault } from "./assistant-defaults.js?v=2.5.6";
+import { createImagePicker } from "./images.js?v=2.5.7";
+import { assistantDefault } from "./assistant-defaults.js?v=2.5.7";
 // 시트·모달 화면 모음 (화면 6 참가자 넣기, 화면 7 참가자 상세·재발급, 답 옮기기, 새 방·방 수정)
 // - 보안 수칙 4: 참가자 추가 창과 재발급 창을 열 때마다 전달 방식을 기본값 '헤더(header)'로 초기화
 // - 보안 수칙 6: 연결 상태(created / connected / last_seen)는 추측하지 않고 서버가 준 status 값만 표시
@@ -17,8 +17,8 @@ import {
   validateIntervalMinutesInput,
   validateMessageInput,
   validateNameInput,
-} from "./constants.js?v=2.5.6";
-import { AVATAR_PRESETS, PARTICIPANT_FILTERS, avatarThumbnail, participantNotes, participantRole, participantRoleLabel } from "./participant-avatar.js?v=2.5.6";
+} from "./constants.js?v=2.5.7";
+import { AVATAR_PRESETS, PARTICIPANT_FILTERS, avatarThumbnail, participantNotes, participantRole, participantRoleLabel } from "./participant-avatar.js?v=2.5.7";
 import {
   appendNodes,
   buildAvatar,
@@ -31,8 +31,8 @@ import {
   formatAgo,
   icon,
   resolveLastCheckedSeconds,
-} from "./dom.js?v=2.5.6";
-import { getKindUsageCounts, recordKindUsage } from "./keystore.js?v=2.5.6";
+} from "./dom.js?v=2.5.7";
+import { getKindUsageCounts, recordKindUsage } from "./keystore.js?v=2.5.7";
 
 /** 서버가 돌려준 status 값만으로 3단계 표시 정보를 만든다(클라이언트 추측 금지) */
 export function serverParticipantStatus(p) {
@@ -1460,6 +1460,56 @@ export function openMessageSheet(sheets, { messageId, sender, when, text, relaye
           event.preventDefault();
           (event.shiftKey ? last : first).focus();
         }
+      });
+    },
+  });
+}
+
+/** 말풍선을 꾹 누르거나(터치) 오른쪽 단추(PC)로 여는 카카오톡식 글 메뉴.
+ * 삭제는 방장(공간 열쇠)이거나 내가 쓴 글일 때만 보여 준다. 실제 권한은 서버가 다시 확인한다. */
+export function openBubbleActionsSheet(sheets, { sender, when, text, canDelete, trigger, onCopy, onReply, onDelete }) {
+  sheets.openSheet({
+    title: sender ? `${sender}의 글` : "글 메뉴",
+    trigger,
+    buildBody: (bodyBox, closeSheet) => {
+      const meta = el("p", { className: "field-hint bubble-menu-meta", text: [sender, when].filter(Boolean).join(" · ") });
+      const excerpt = text && text.trim()
+        ? el("p", { className: "bubble-menu-excerpt", text })
+        : null;
+      const item = (label, iconName, className, run) =>
+        el(
+          "button",
+          {
+            type: "button",
+            className: `bubble-menu-item${className ? ` ${className}` : ""}`,
+            role: "menuitem",
+            onClick: () => {
+              closeSheet();
+              run();
+            },
+          },
+          icon(iconName, "icon-sm"),
+          el("span", { text: label }),
+        );
+      bodyBox.append(
+        ...(meta.textContent ? [meta] : []),
+        ...(excerpt ? [excerpt] : []),
+        el(
+          "div",
+          { className: "bubble-menu", role: "menu", "aria-labelledby": "active-sheet-title" },
+          item("복사", "copy", "", onCopy),
+          item("답장", "reply", "", onReply),
+          ...(canDelete ? [item("삭제", "trash", "is-danger", onDelete)] : []),
+        ),
+      );
+      const panel = bodyBox.closest("[role=dialog]");
+      panel?.addEventListener("keydown", (event) => {
+        if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+        const items = [...panel.querySelectorAll(".bubble-menu-item")];
+        const at = items.indexOf(document.activeElement);
+        if (at === -1) return;
+        event.preventDefault();
+        items[(at + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus();
       });
     },
   });

@@ -3,7 +3,7 @@
 // - 읽기는 window.speechSynthesis(ko-KR), 받아쓰기는 SpeechRecognition(ko-KR).
 // - 모드·자동 전송 설정은 이 기기에만 저장(localStorage)하고 서버로 보내지 않는다.
 
-import { el, icon } from "./dom.js?v=2.5.6";
+import { el, icon } from "./dom.js?v=2.5.7";
 
 const MODE_KEY = "arsen.voiceMode.v1";
 const AUTO_SEND_KEY = "arsen.voiceAutoSend.v1";
