@@ -10,6 +10,7 @@ import { reusableTicket, verifyReusableTicket } from "./send-confirmation";
 import { requireSql, refusal } from "./transaction";
 import { rejectRecentlyDenied, rememberDenied } from "./auth-window";
 import { api, apiError, serveAsset, setReaction } from "./v2";
+import { mcp } from "./mcp";
 import { assistantText, humanLink } from "./guide";
 import { cleanName, cleanText, isPreviewBot, LIMITS, Refused } from "./policy";
 import {
@@ -100,7 +101,7 @@ const STATUS: Record<string, number> = {
   internal: 500,
 };
 
-const HINT: Record<string, string> = {
+export const HINT: Record<string, string> = {
   key_missing: "주소에 k(키)가 없습니다.",
   forbidden: "이 키로는 이 방에 들어갈 수 없습니다.",
   preview_refused: "링크 미리보기 요청은 받지 않습니다.",
@@ -450,6 +451,8 @@ export async function readWithTicket(
   since: number | null,
   withTicket = true,
   before?: number,
+  /** 한 번에 받을 글 수 상한(기본 HISTORY_PAGE). 읽기 위치는 실제로 돌려준 마지막 글까지만 움직인다. */
+  pageSize = HISTORY_PAGE,
 ): Promise<[Message[], boolean, string, QuestionState[], RelayTurn[], number, number | null]> {
   const resume = who.scan_next_rev === who.retention_rev && who.scan_next_id > who.last_read_id ? who.scan_next_id : 0;
   const requestedStart = before ?? since ?? Math.max(who.last_read_id, resume);
@@ -469,7 +472,8 @@ export async function readWithTicket(
   const spaceRemaining = who.space_id ? spaceReadHeadroom(who, now, Boolean(who.space_guard), allocation, minimum) : Infinity;
   if (STOP_TRAFFIC - estimate < minimum) throw new DailyCapacity(now);
   // Near the ceiling bound the cost even when the exact quote is rejected by the transaction.
-  const size = Math.min(spaceRemaining, STOP_TRAFFIC - estimate) < 300 ? 4 : HISTORY_PAGE;
+  const size = Math.min(Math.min(spaceRemaining, STOP_TRAFFIC - estimate) < 300 ? 4 : HISTORY_PAGE,
+    Math.max(1, Math.min(HISTORY_PAGE, Math.floor(pageSize))));
   const seek = size === HISTORY_PAGE;
   const backward = before !== undefined;
   const cooldown = estimate >= SLOW_READS ? 300 : SPACE_LIMITS.assistant_read_seconds;
@@ -1206,13 +1210,14 @@ export function purge(env: Env): Promise<number> {
 // ---- entry ---------------------------------------------------------------------------------------------
 async function handleRequest(request: Request, env: Env, url: URL): Promise<Response> {
   const isApi = url.pathname.startsWith("/api/");
+  const isMcp = url.pathname === "/mcp";
   const parts = url.pathname.split("/").filter(Boolean);
   const participantPath = parts.length === 3 && parts[0] === "r";
   const imagePath = parts[0] === "r" && parts[2] === "image" && parts.length === 4;
   const plainError = participantPath && request.method === "GET" && ["read", "send", "react"].includes(parts[2]);
   try {
     if (request.url.length > MAX_URL) return isApi ? apiError(new Refused("invalid")) : error("url_too_long", true);
-    if (isApi || parts[0] === "admin" || participantPath || imagePath) {
+    if (isApi || isMcp || parts[0] === "admin" || participantPath || imagePath) {
       const { estimate } = await recentCapacity(env.DB, nowSeconds());
       if (estimate >= STOP_TRAFFIC) throw new DailyCapacity();
       const mutation = request.method !== "GET" && request.method !== "HEAD" || participantPath && ["send", "react"].includes(parts[2]);
@@ -1221,6 +1226,7 @@ async function handleRequest(request: Request, env: Env, url: URL): Promise<Resp
       if (mutation && !credentialRepair) await requireCapacity(env.DB, STOP_MUTATIONS);
     }
     if (isApi) return await api(request, env, url);
+    if (isMcp) return await mcp(request, env, url);
     if (url.pathname === "/healthz" && request.method === "GET") {
       // the operator's check after a deploy, rollback or restore: a bad KEY_EPOCH is reported here
       try {
