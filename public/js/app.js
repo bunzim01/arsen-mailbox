@@ -1,7 +1,7 @@
 // 아르센 우편함 v2 메인 앱 컨트롤러 (화면 1~9 라우팅 · 폴링 · 보안 수칙 통합)
 
-import { apiRequest, isAuthRefusal } from "./api.js?v=2.5.13";
-import { applyChatPreferences, notifyAssistantReply, openChatSettings, shouldSubmitMessage } from "./chat-settings.js?v=2.5.13";
+import { apiRequest, isAuthRefusal } from "./api.js?v=2.5.14";
+import { applyChatPreferences, notifyAssistantReply, openChatSettings, shouldSubmitMessage } from "./chat-settings.js?v=2.5.14";
 import {
   BRAND_NAME,
   HERO_TAGLINE,
@@ -17,7 +17,7 @@ import {
   errorMessage,
   kindMeta,
   validateMessageInput,
-} from "./constants.js?v=2.5.13";
+} from "./constants.js?v=2.5.14";
 import {
   buildAvatar,
   buildHeroIllustration,
@@ -36,7 +36,7 @@ import {
   isLongMessage,
   nowSeconds,
   refreshLiveCheckNodes,
-} from "./dom.js?v=2.5.13";
+} from "./dom.js?v=2.5.14";
 import {
   clearRoomKey,
   clearSpaceKey,
@@ -50,7 +50,7 @@ import {
   setRoomRemember,
   setSpaceKey,
   setSpaceRemember,
-} from "./keystore.js?v=2.5.13";
+} from "./keystore.js?v=2.5.14";
 import {
   createSheetManager,
   makeTwoStepButton,
@@ -62,18 +62,18 @@ import {
   openRoomCreateSheet,
   openRoomManageSheet,
   serverParticipantStatus,
-} from "./sheets.js?v=2.5.13&history=2&maintenance=1";
-import { PARTICIPANT_FILTERS, participantNotes, participantRole, participantRoleLabel } from "./participant-avatar.js?v=2.5.13";
-import { initTheme } from "./theme.js?v=2.5.13";
-import { createImagePicker, createImageViewer, formatImageBytes, postImage } from "./images.js?v=2.5.13";
-import { createMentionPicker } from "./mention.js?v=2.5.13";
+} from "./sheets.js?v=2.5.14&history=2&maintenance=1";
+import { PARTICIPANT_FILTERS, participantNotes, participantRole, participantRoleLabel } from "./participant-avatar.js?v=2.5.14";
+import { initTheme } from "./theme.js?v=2.5.14";
+import { createImagePicker, createImageViewer, formatImageBytes, postImage } from "./images.js?v=2.5.14";
+import { createMentionPicker } from "./mention.js?v=2.5.14";
 import {
   announceNewMessages,
   buildMicButton,
   buildVoiceStatusBar,
   buildVoiceToggleButton,
   stopVoiceSession,
-} from "./voice.js?v=2.5.13";
+} from "./voice.js?v=2.5.14";
 
 initTheme();
 initViewportHeight();
@@ -1558,7 +1558,7 @@ async function loadSpaceBootstrap() {
 
     for (const r of state.rooms) {
       if (!state.participantsByRoom.has(r.room_id) && Array.isArray(r.participants)) storeRoster(r.room_id, r.participants);
-      loadRosterAvatars(r.room_id, (state.participantsByRoom.get(r.room_id) ?? []).slice(0, 5), spaceKey);
+      loadRosterAvatars(r.room_id, state.participantsByRoom.get(r.room_id) ?? [], spaceKey);
     }
     renderApp();
     if (state.currentRoomId) {
@@ -2024,14 +2024,14 @@ function renderRoomListItems(listBox) {
     const invitedHumans = activeMembers.filter((p) => p.kind !== "assistant" && !p.is_owner);
     const nonOwners = [...assistants, ...invitedHumans];
     const avatarPool = nonOwners.length > 0 ? nonOwners : activeMembers;
-    const shownAvatars = avatarPool.slice(0, 5);
-    const extraCount = Math.max(0, avatarPool.length - 5);
 
     const avatarRow = el(
       "div",
-      { className: "avatar-stack" },
-      ...shownAvatars.map((p) => buildAvatar(p.name, kindMeta(p).id, "avatar-sm", profileWithAvatar(p))),
-      extraCount > 0 ? el("span", { className: "avatar-more", text: `+${extraCount}` }) : null,
+      {
+        className: "avatar-stack",
+        title: avatarPool.length ? `참가자 ${avatarPool.length}명: ${avatarPool.map((p) => p.name).join(", ")}` : null,
+      },
+      ...avatarPool.map((p) => buildAvatar(p.name, kindMeta(p).id, "avatar-sm", profileWithAvatar(p))),
     );
 
     const unread = Number(r.unread_count) || 0;

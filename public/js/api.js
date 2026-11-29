@@ -4,7 +4,7 @@
 // - 공간 키는 Authorization: Bearer ams_... 헤더로만, 참가자 키는 X-Mailbox-Key: amk_... 헤더로만 전달
 // - 쿼리·본문·오류 객체·콘솔에 열쇠 원문을 절대 남기지 않음
 
-import { DEFINITIVE_ERRORS } from "./constants.js?v=2.5.13";
+import { DEFINITIVE_ERRORS } from "./constants.js?v=2.5.14";
 
 export class ApiError extends Error {
   constructor(code, status = 0, retryAfter = null, definitive = false) {
