@@ -2081,7 +2081,9 @@ function renderRoomListItems(listBox) {
         className: "room-card-preview",
         text: r.last_message_image
           ? ("(이미지) " + (r.last_message ?? "")).trimEnd().replace(/\s+/g, " ")
-          : r.last_message ? String(r.last_message).replace(/\s+/g, " ") : r.preview_partial ? "방에서 대화를 확인하세요" : "아직 대화가 없어요",
+          : r.last_message_attachment
+            ? ("(파일) " + (r.last_message ?? "")).trimEnd().replace(/\s+/g, " ")
+            : r.last_message ? String(r.last_message).replace(/\s+/g, " ") : r.preview_partial ? "방에서 대화를 확인하세요" : "아직 대화가 없어요",
       }),
       avatarRow,
     );

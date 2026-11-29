@@ -529,6 +529,7 @@ async function rooms(db: D1Database, space: Space, method: string, body: Body) {
           historyStart("d.room_id", "0", "d.cutoff", "?1") + " ELSE 0 END AS live_start FROM summaries d)" +
         " SELECT d.room_id,d.name,d.created_at,m.body AS last_message,m.created_at AS last_message_at," +
           " EXISTS(SELECT 1 FROM message_images WHERE message_id=m.id) AS last_message_image," +
+          " EXISTS(SELECT 1 FROM attachments WHERE message_id=m.id) AS last_message_attachment," +
           "(SELECT json_group_array(json_object('participant_id',p2.id,'name',p2.name,'kind',p2.kind,'ai_type',p2.ai_type," +
           " 'is_owner',p2.is_owner,'avatar_preset',p2.avatar_preset,'avatar_rev',p2.avatar_rev," +
           " 'device_label',p2.device_label,'role_note',p2.role_note))" +
