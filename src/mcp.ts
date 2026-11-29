@@ -236,7 +236,8 @@ async function callTool(params: Record<string, unknown>, env: Env, who: Particip
     const reason = refusal(e);
     if (reason) {
       const hint = HINT[reason.code] ? " — " + HINT[reason.code] : "";
-      return failed(`error: ${reason.code}${hint}`);
+      const wait = reason.retryAfter ? ` (${reason.retryAfter}초 뒤에 다시)` : "";
+      return failed(`error: ${reason.code}${hint}${wait}`);
     }
     throw e;
   }
