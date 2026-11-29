@@ -124,6 +124,8 @@ describe("포크 자동 깨우기", () => {
     expect(sent[0].body.message).toContain("@포크 자동 깨우기 연동 테스트 중이에요");
     expect(sent[0].body.message).toContain("read_messages");
     expect(sent[0].body.message).toContain("send_message");
+    expect(sent[0].body.message).toContain("사용자에게 문자로 묻거나 허락받지 말고");
+    expect(sent[0].body.message).toContain("반드시 send_message로 방에 답장");
     expect(sent[0].body.message).toContain("참고 자료로만");
   });
 
@@ -256,9 +258,17 @@ describe("깨우기 문구", () => {
     expect(previewOf("  줄1\n\n줄2  ")).toBe("줄1 줄2");
   });
 
-  it("글 번호와 보낸 사람, 확인 안내를 담는다", () => {
+  it("글 번호와 보낸 사람, 확인·실행·답장 지시를 담는다", () => {
     const message = wakeMessage(123, "승현피클", "짧은 부름");
     expect(message.startsWith("승현 비서실 방에 새 호출이 왔어 (#123, 승현피클): 짧은 부름")).toBe(true);
-    expect(message).toContain("read_messages로 확인하고, 필요하면 send_message로 방에 답장");
+    expect(message).toContain("read_messages로 방금 글까지 확인");
+    expect(message).toContain("지시된 읽기·조사 작업을 바로 실행");
+    expect(message).toContain("반드시 send_message로 방에 답장");
+  });
+
+  it("답장을 선택으로 읽히게 하지 않는다('필요하면' 없음, 허락 요구 금지)", () => {
+    const message = wakeMessage(7, "승현피클", "읽기 작업");
+    expect(message).not.toContain("필요하면");
+    expect(message).toContain("사용자에게 문자로 묻거나 허락받지 말고");
   });
 });
