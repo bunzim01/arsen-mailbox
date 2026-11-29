@@ -2,9 +2,9 @@
 // - 입력창의 `@` 뒤에 이어 친 글자로 방 참가자를 걸러 고른다.
 // - 첫 항목은 `@모두`(방의 모든 참가자), 그 아래는 지금 방의 참가자(본인 제외).
 // - 모바일 가상 키보드 포커스를 뺏지 않도록 pointerdown을 막고 그 자리에서 고른다.
-import { buildAvatar, el, icon } from "./dom.js?v=2.5.14";
-import { kindMeta } from "./constants.js?v=2.5.14";
-import { participantRoleLabel } from "./participant-avatar.js?v=2.5.14";
+import { buildAvatar, el, icon } from "./dom.js?v=2.8.0";
+import { kindMeta } from "./constants.js?v=2.8.0";
+import { participantRoleLabel } from "./participant-avatar.js?v=2.8.0";
 
 const ALL_ID = "__mention_all__";
 // `@` 앞은 문장 시작이나 공백·괄호·따옴표여야 한다(메일 주소 가운데 @는 무시).

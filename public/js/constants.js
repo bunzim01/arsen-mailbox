@@ -1,5 +1,5 @@
-import { assistantDefault, DEFAULT_INTERVAL_MINUTES } from "./assistant-defaults.js?v=2.5.14";
-export { DEFAULT_INTERVAL_MINUTES, INTERVAL_PRESETS } from "./assistant-defaults.js?v=2.5.14";
+import { assistantDefault, DEFAULT_INTERVAL_MINUTES } from "./assistant-defaults.js?v=2.8.0";
+export { DEFAULT_INTERVAL_MINUTES, INTERVAL_PRESETS } from "./assistant-defaults.js?v=2.8.0";
 
 // 브랜드 상수·한도·참가자 종류·검증 규칙 (src/brand.ts 및 src/policy.ts 정합)
 
@@ -68,7 +68,7 @@ export const PARTICIPANT_KINDS = [
     kind: "assistant",
     ai_type: "claude",
     label: "클로드",
-    avatarSrc: "/assets/assistants/claude.webp?v=2.5.14",
+    avatarSrc: "/assets/assistants/claude.webp?v=2.8.0",
     iconName: null,
     usageHint: "확인할 때마다 연결한 클로드 계정의 사용량에서 차감됩니다. 선택한 시간은 확인 안내에 사용됩니다.",
   },
@@ -77,7 +77,7 @@ export const PARTICIPANT_KINDS = [
     kind: "assistant",
     ai_type: "chatgpt",
     label: "챗GPT",
-    avatarSrc: "/assets/assistants/chatgpt.webp?v=2.5.14",
+    avatarSrc: "/assets/assistants/chatgpt.webp?v=2.8.0",
     iconName: null,
     usageHint: "부를 때 읽거나 'AI 답 옮기기'를 함께 쓸 수 있습니다. 사용량은 챗GPT 계정에서 차감됩니다.",
   },
@@ -86,7 +86,7 @@ export const PARTICIPANT_KINDS = [
     kind: "assistant",
     ai_type: "gemini",
     label: "제미나이",
-    avatarSrc: "/assets/assistants/gemini.webp?v=2.5.14",
+    avatarSrc: "/assets/assistants/gemini.webp?v=2.8.0",
     iconName: null,
     usageHint: "부를 때 읽거나 'AI 답 옮기기'를 함께 쓸 수 있습니다. 사용량은 제미나이 계정에서 차감됩니다.",
   },
@@ -95,7 +95,7 @@ export const PARTICIPANT_KINDS = [
     kind: "assistant",
     ai_type: "pickle",
     label: "피클",
-    avatarSrc: "/assets/assistants/pickle.webp?v=2.5.14",
+    avatarSrc: "/assets/assistants/pickle.webp?v=2.8.0",
     iconName: null,
     usageHint: "확인할 때 피클 계정 사용량이 차감됩니다.",
   },
@@ -104,7 +104,7 @@ export const PARTICIPANT_KINDS = [
     kind: "assistant",
     ai_type: "hark",
     label: "하크",
-    avatarSrc: "/assets/assistants/hark.webp?v=2.5.14",
+    avatarSrc: "/assets/assistants/hark.webp?v=2.8.0",
     iconName: null,
     usageHint: "하크는 외부 방 자동 접속 대신 '⇄ 답 옮기기(직접 붙여넣기)' 전용입니다. 붙여넣은 답은 자동 확인 시각으로 기록되지 않습니다.",
   },
@@ -113,7 +113,7 @@ export const PARTICIPANT_KINDS = [
     kind: "assistant",
     ai_type: "vooy",
     label: "부이",
-    avatarSrc: "/assets/assistants/vooy.webp?v=2.5.14",
+    avatarSrc: "/assets/assistants/vooy.webp?v=2.8.0",
     iconName: null,
     usageHint: "부이 환경이 지원하는 연결 방식을 고르세요.",
   },
@@ -122,7 +122,7 @@ export const PARTICIPANT_KINDS = [
     kind: "assistant",
     ai_type: "cue",
     label: "큐",
-    avatarSrc: "/assets/assistants/cue.webp?v=2.5.14",
+    avatarSrc: "/assets/assistants/cue.webp?v=2.8.0",
     iconName: null,
     usageHint: "큐 환경이 지원하는 연결 방식을 고르세요.",
   },
@@ -131,7 +131,7 @@ export const PARTICIPANT_KINDS = [
     kind: "assistant",
     ai_type: "keyring",
     label: "키링",
-    avatarSrc: "/assets/assistants/keyring.webp?v=2.5.14",
+    avatarSrc: "/assets/assistants/keyring.webp?v=2.8.0",
     iconName: null,
     usageHint: "키링 환경이 지원하는 연결 방식을 고르세요.",
   },
@@ -140,7 +140,7 @@ export const PARTICIPANT_KINDS = [
     kind: "assistant",
     ai_type: "muse",
     label: "뮤즈",
-    avatarSrc: "/assets/assistants/muse.webp?v=2.5.14",
+    avatarSrc: "/assets/assistants/muse.webp?v=2.8.0",
     iconName: null,
     usageHint: "뮤즈 환경이 지원하는 연결 방식을 고르세요.",
   },
@@ -149,7 +149,7 @@ export const PARTICIPANT_KINDS = [
     kind: "assistant",
     ai_type: "instinct",
     label: "인스팅트",
-    avatarSrc: "/assets/assistants/instinct.webp?v=2.5.14",
+    avatarSrc: "/assets/assistants/instinct.webp?v=2.8.0",
     iconName: null,
     usageHint: "인스팅트 환경이 지원하는 연결 방식을 고르세요.",
   },
@@ -189,7 +189,7 @@ export function kindMeta(p) {
 export const AVATAR_PRESET_ART = Object.freeze({
   "keyring-blue": Object.freeze({
     label: "키링 (파란 안경)",
-    src: "/assets/assistants/keyring-blue.webp?v=2.5.14",
+    src: "/assets/assistants/keyring-blue.webp?v=2.8.0",
   }),
 });
 
@@ -316,6 +316,15 @@ export const ERROR_MESSAGES = {
   image_site_daily: "오늘 우편함의 이미지 올리기 한도에 도달했습니다. 한국 시각 오전 9시 이후 다시 시도해 주세요.",
   image_space_daily: "오늘 이 공간의 이미지 올리기 한도에 도달했습니다. 한국 시각 오전 9시 이후 다시 시도해 주세요.",
   image_participant_minute: "이미지를 너무 자주 올렸습니다. 잠시 뒤 다시 시도해 주세요.",
+  attachment_invalid: "첨부 파일을 열 수 없습니다. 다른 파일로 다시 시도해 주세요.",
+  attachment_unsupported: "이 형식은 첨부로 올릴 수 없습니다. 이미지·PDF·문서·압축 파일을 써 주세요.",
+  attachment_too_large: "첨부 파일은 한 개에 최대 2MB까지 올릴 수 있습니다.",
+  attachment_disabled: "파일 첨부가 일시적으로 꺼져 있습니다.",
+  attachment_site_storage: "우편함의 파일 저장 한도에 도달했습니다.",
+  attachment_space_storage: "이 공간의 파일 저장 한도에 도달했습니다.",
+  attachment_site_daily: "오늘 우편함의 파일 올리기 한도에 도달했습니다. 한국 시각 오전 9시 이후 다시 시도해 주세요.",
+  attachment_space_daily: "오늘 이 공간의 파일 올리기 한도에 도달했습니다. 한국 시각 오전 9시 이후 다시 시도해 주세요.",
+  attachment_participant_minute: "파일을 너무 자주 올렸습니다. 잠시 뒤 다시 시도해 주세요.",
   text_too_long: "글이 너무 깁니다(최대 2,000자 · 4KB 이내).",
   offline: "오프라인 상태입니다. 인터넷 연결이 돌아오면 자동으로 다시 읽습니다.",
   network: "서버에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요.",
@@ -329,6 +338,8 @@ export function errorMessage(err) {
     return "이미지는 한 장에 최대 " + err.imageMaxBytes.toLocaleString("ko-KR") + "바이트까지 올릴 수 있습니다.";
   if (code === "image_dimensions" && Number.isSafeInteger(err?.imageMaxEdge))
     return "이미지는 가로와 세로 각각 " + err.imageMaxEdge.toLocaleString("ko-KR") + "px까지 올릴 수 있습니다.";
+  if (code === "attachment_too_large" && Number.isSafeInteger(err?.attachmentMaxBytes))
+    return "첨부 파일은 한 개에 최대 " + (err.attachmentMaxBytes / 1_000_000).toLocaleString("ko-KR", { maximumFractionDigits: 1 }) + "MB까지 올릴 수 있습니다.";
   if (code === "rate_limited" && Number.isFinite(err?.retryAfter) && err.retryAfter > 0) {
     return `요청 간격 제한 중입니다. 약 ${err.retryAfter}초 뒤에 다시 시도해 주세요.`;
   }

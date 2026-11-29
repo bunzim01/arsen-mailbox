@@ -8,8 +8,8 @@ import {
   avatarPresetSource,
   kindMeta,
   resolveIntervalMinutes,
-} from "./constants.js?v=2.5.14";
-import { applyTheme, getThemeMode, onThemeChange } from "./theme.js?v=2.5.14";
+} from "./constants.js?v=2.8.0";
+import { applyTheme, getThemeMode, onThemeChange } from "./theme.js?v=2.8.0";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -195,6 +195,14 @@ const ICON_PATHS = {
   ],
   stop: [
     ["rect", { x: 7, y: 7, width: 10, height: 10, rx: 2 }],
+  ],
+  // 파일 첨부(📎)와 문서 카드
+  paperclip: [
+    ["path", { d: "M20.5 11.5L12 20a5 5 0 0 1-7-7l9-9a3.5 3.5 0 0 1 5 5l-9 9a2 2 0 0 1-3-3l8-8" }],
+  ],
+  file: [
+    ["path", { d: "M6 3H14L19 8V21H6Z" }],
+    ["path", { d: "M14 3V8H19" }],
   ],
 };
 

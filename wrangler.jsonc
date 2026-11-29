@@ -25,6 +25,7 @@
     "KEY_EPOCH": "0",
     "SIGNUP_OPEN": "invite",
     "IMAGE_UPLOADS": "off",
+    "ATTACHMENTS": "on",
     "TURNSTILE_SITEKEY": "0x4AAAAAAGVh4n4V4VemDw1H"
   }
 }

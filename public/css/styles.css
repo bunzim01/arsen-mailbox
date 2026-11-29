@@ -2650,6 +2650,119 @@ label:not(.check-row) {
   object-fit: contain;
 }
 
+/* 첨부 파일: 입력창 위 미리보기 칩과 말풍선 안의 그림·문서 카드 */
+.composer-add-file {
+  flex: none;
+}
+
+.attachment-draft {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  padding: var(--sp-1);
+}
+
+.attachment-draft[hidden] { display: none; }
+
+.attachment-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+.attachment-chip[data-state="uploading"] { opacity: 0.72; }
+
+.attachment-chip-name {
+  max-width: 168px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-13);
+}
+
+.attachment-chip-size {
+  color: var(--muted);
+  font-size: var(--fs-12);
+  white-space: nowrap;
+}
+
+.msg-attachments {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-block-end: var(--sp-1);
+}
+
+.msg-attachment-frame { max-inline-size: 100%; }
+
+.msg-attachment-image {
+  display: block;
+  min-width: 160px;
+  min-height: 110px;
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: inherit;
+  background: var(--surface-subtle);
+  cursor: zoom-in;
+}
+
+.msg-attachment-image img {
+  display: block;
+  max-width: 100%;
+  max-height: 260px;
+  height: auto;
+  object-fit: contain;
+}
+
+.msg-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 300px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  color: var(--text);
+  text-align: start;
+}
+
+.msg-file-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-13);
+}
+
+.msg-file-size {
+  color: var(--muted);
+  font-size: var(--fs-12);
+  white-space: nowrap;
+}
+
+.msg-file-action {
+  flex: none;
+  color: var(--accent);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.msg-file-download { flex: none; color: var(--accent); }
+.msg-file-failed { color: var(--danger); }
+
 /* =========================================================================
    음성 대화 모드 (Web Speech API · 서버 비용 없음)
    - 헤더 토글 · 입력창 위 상태 바 · 마이크 버튼 · 안내 토스트

@@ -1,4 +1,5 @@
 import { DailyCapacity, dayStart, readWriteEstimate, reserveBulk, roomDeletionCost } from "./budget";
+import { ATTACHMENT_PENDING_SECONDS } from "./attachments";
 import { CLOSED_ROOM_OWNER, SECONDS_PER_DAY } from "./retention";
 import { refusal } from "./transaction";
 
@@ -108,6 +109,18 @@ export async function maintain(db: D1Database, now: number): Promise<number> {
       ...reserveBulk(db, day, CRON_CEILING, roomDeletionCost, retired, retired, retired),
       db.prepare("DELETE FROM rooms WHERE id=? AND NOT EXISTS(SELECT 1 FROM messages WHERE room_id=?)").bind(retired, retired),
     ]);
+
+    // 글에 붙지 않은 채 남은 업로드는 1시간이 지나면 조각까지 지운다(한 번에 20개).
+    const pending = await db.prepare(
+      "SELECT id FROM attachments WHERE message_id IS NULL AND created_at<=? ORDER BY created_at LIMIT 20",
+    ).bind(now - ATTACHMENT_PENDING_SECONDS).all<{ id: string }>();
+    if (pending.results.length) {
+      await db.batch([
+        ...reserveBulk(db, day, CRON_CEILING, "?", 12 + pending.results.length * 8),
+        db.prepare("DELETE FROM attachments WHERE id IN (SELECT value FROM json_each(?)) AND message_id IS NULL")
+          .bind(JSON.stringify(pending.results.map((row) => row.id))),
+      ]);
+    }
     return removed;
   } catch (e) {
     if (refusal(e) instanceof DailyCapacity) return removed;

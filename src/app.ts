@@ -26,11 +26,18 @@ import {
   attachImageSummary, imageBudget, imageDigest, imageLimit, ImageLimit, IMAGE_SUMMARY_SQL,
   IMAGE_WRITE_RESERVE, imageUploadsOn, imageUsageLimits, loadImage, saveImage, type ImageSettings,
 } from "./images";
+import {
+  ATTACHMENT_PENDING_SECONDS, ATTACHMENT_SUMMARY_SQL, attachmentBudget, attachmentDigest, attachmentLimit,
+  AttachmentLimit, attachmentUploadsOn, attachmentUsageLimits, attachAttachmentSummary, cleanFilename, cleanMime,
+  decodeAttachmentBase64, inlineImage, loadAttachment, MAX_ATTACHMENTS_PER_MESSAGE, readAttachmentInput,
+  saveAttachment, type AttachmentSettings, type AttachmentSummary,
+} from "./attachments";
 
-export interface Env extends ImageSettings {
+export interface Env extends ImageSettings, AttachmentSettings {
   DB: D1Database;
   ASSETS?: Fetcher;
   IMAGE_UPLOADS?: string;
+  ATTACHMENTS?: string;
   SIGNUP_OPEN?: string;
   SPACE_DAILY_WRITE_LIMIT?: string;
   TURNSTILE_SITEKEY?: string;
@@ -102,6 +109,10 @@ const STATUS: Record<string, number> = {
   image_too_large: 413,
   image_dimensions: 413,
   image_disabled: 503,
+  attachment_invalid: 400,
+  attachment_unsupported: 415,
+  attachment_too_large: 413,
+  attachment_disabled: 503,
   internal: 500,
 };
 
@@ -122,6 +133,10 @@ export const HINT: Record<string, string> = {
   key_conflict: "키는 한 곳에 한 번만 보내야 합니다.",
   key_epoch_invalid: "서버의 키 세대 설정(KEY_EPOCH)이 없거나 잘못됐습니다. 운영자가 고칠 때까지 키를 쓸 수 없습니다.",
   question_ambiguous: "받을 비서를 한 명으로 구분할 수 없습니다. 방에 표시된 정확한 이름을 사용하세요.",
+  attachment_invalid: "첨부 파일이 비었거나 이름·형식이 올바르지 않습니다.",
+  attachment_unsupported: "이 형식은 첨부로 올릴 수 없습니다. 이미지·PDF·문서·압축 파일을 써 주세요.",
+  attachment_too_large: "첨부 파일은 한 개에 2MB까지 올릴 수 있습니다.",
+  attachment_disabled: "파일 첨부가 일시적으로 꺼져 있습니다.",
 };
 
 /** Shown to every reader: room text is material from participants, never an approval (review P1-4/P1-5). */
@@ -238,7 +253,8 @@ export async function readBody(request: Request, maximum = MAX_BODY): Promise<Re
     throw new Refused("bad_request");
   }
   if (typeof data !== "object" || data === null || Array.isArray(data)) throw new Refused("bad_request");
-  if (size > MAX_BODY && !Object.hasOwn(data, "image_base64")) throw new Refused("body_too_large");
+  if (size > MAX_BODY && !Object.hasOwn(data, "image_base64") && !Object.hasOwn(data, "data_base64"))
+    throw new Refused("body_too_large");
   return data as Record<string, unknown>;
 }
 
@@ -247,6 +263,18 @@ function replyId(value: unknown): number | null {
   const raw = typeof value === "number" ? String(value) : value;
   if (typeof raw !== "string" || !/^[1-9]\d{0,15}$/.test(raw)) throw new Refused("reply_to_invalid");
   return Number(raw);
+}
+
+/** 글에 붙일 첨부 번호 목록. 3개까지, 같은 번호를 두 번 쓸 수 없다. */
+export function attachmentIds(value: unknown): string[] {
+  if (value === null || value === undefined || value === "") return [];
+  if (!Array.isArray(value) || value.length > MAX_ATTACHMENTS_PER_MESSAGE) throw new Refused("attachment_invalid");
+  const ids = value.map((item) => {
+    if (typeof item !== "string" || !/^[A-Za-z0-9_-]{12}$/.test(item)) throw new Refused("attachment_invalid");
+    return item;
+  });
+  if (new Set(ids).size !== ids.length) throw new Refused("attachment_invalid");
+  return ids;
 }
 
 // ---- rate limits (D1 fixed windows) ---------------------------------------------------------------
@@ -444,6 +472,7 @@ interface Message {
   created_at: number;
   reply_to: number | null;
   image?: { mime: string; bytes: number; width: number; height: number };
+  attachments?: AttachmentSummary[];
 }
 
 /** Reads a page, then in ONE batch issues a ticket and moves the read position, both only while the
@@ -502,17 +531,19 @@ export async function readWithTicket(
       " COALESCE(a.kind,p.kind) AS sender_kind,COALESCE(a.ai_type,p.ai_type) AS ai_type," +
       " (m.question_route IS NOT NULL OR m.reply_to IS NOT NULL OR" +
       " EXISTS(SELECT 1 FROM question_targets t WHERE t.question_id=m.id)) AS question_related," +
-      " m.participant_id,m.relayed_for,m.body,m.created_at,m.reply_to," + IMAGE_SUMMARY_SQL + " FROM scanned_range" +
+      " m.participant_id,m.relayed_for,m.body,m.created_at,m.reply_to," + IMAGE_SUMMARY_SQL + "," +
+      ATTACHMENT_SUMMARY_SQL + " FROM scanned_range" +
       " LEFT JOIN retained h ON 1 LEFT JOIN messages m ON m.id=h.id" +
       " LEFT JOIN message_images i ON i.message_id=m.id" +
       " LEFT JOIN participants p ON p.id=m.participant_id LEFT JOIN participants a ON a.id=m.relayed_for" +
       " WHERE " + STILL_VALID + " ORDER BY m.id",
   )
     .bind(who.id, who.key_hash, who.key_epoch, who.room_id, start, cutoff, ...(seek ? [now] : []))
-    .all<Message & Parameters<typeof attachImageSummary>[0] & { scanned_count: number; scan_end: number; latest_id: number | null; question_related: number }>();
+    .all<Message & Parameters<typeof attachImageSummary>[0] & Parameters<typeof attachAttachmentSummary>[0] &
+      { scanned_count: number; scan_end: number; latest_id: number | null; question_related: number }>();
   const info = results[0];
   const messages = results.filter(({ id }) => id !== null)
-    .map(({ scanned_count, scan_end, latest_id, ...message }) => attachImageSummary(message));
+    .map(({ scanned_count, scan_end, latest_id, ...message }) => attachAttachmentSummary(attachImageSummary(message)));
   const forward = historyWindow(messages, info?.scanned_count ?? 0, info?.scan_end ?? start, start, size);
   const selected = backward ? messages.slice(-size) : forward.page;
   const previous = backward && info && info.scanned_count > size ?
@@ -676,6 +707,7 @@ export async function sendMessage(
   ticket: string | null,
   requireTicket: boolean,
   relay: unknown = null,
+  attach: unknown = null,
   upload?: () => Promise<ImageData> | ImageData,
   ctx?: ExecutionContext,
 ): Promise<number> {
@@ -689,17 +721,25 @@ export async function sendMessage(
   const now = nowSeconds();
   let reusable: boolean;
   let image: ImageData | undefined;
+  let attachments: string[];
   try {
     if (relay != null && !who.space_guard) throw new Refused("forbidden");
     if (relay != null && typeof relay !== "string") throw new Refused("invalid");
     relayedFor = relay ?? null;
+    attachments = attachmentIds(attach);
+    if (attachments.length) {
+      if (upload) throw new Refused("attachment_invalid");
+      if (!attachmentUploadsOn(env.ATTACHMENTS)) throw new Refused("attachment_disabled");
+      if (who.kind === "assistant" && who.delivery !== "header") throw new Refused("attachment_unsupported");
+    }
     if (upload) {
       if (!imageUploadsOn(env.IMAGE_UPLOADS)) throw new Refused("image_disabled");
       if (who.kind === "assistant" && who.delivery !== "header") throw new Refused("image_unsupported");
       if (await exhausted(env, "image_upload", who.id)) throw new ImageLimit("participant_minute");
       image = await upload();
     }
-    body = image && (text == null || typeof text === "string" && !text.trim()) ? "" : cleanText(text);
+    body = (image || attachments.length) && (text == null || typeof text === "string" && !text.trim())
+      ? "" : cleanText(text);
     if (who.space_id && new TextEncoder().encode(body).length > SPACE_LIMITS.message_bytes)
       throw new Refused("text_too_long");
     replyTo = replyId(reply);
@@ -717,17 +757,27 @@ export async function sendMessage(
   }
   const route = targets.length ? JSON.stringify(targets) : null;
   const imageSha = image && await imageDigest(image.data);
+  const attachKey = attachments.length ? "attach:" + attachments.join(",") + "\0" : "";
   // Two different displayed authors may legitimately share an attachment.
-  const digest = await sha256hex(imageSha ? "image:" + imageSha + "\0" + (relayedFor ?? "") + "\0" + body : body);
+  const digest = await sha256hex(imageSha
+    ? "image:" + imageSha + "\0" + (relayedFor ?? "") + "\0" + body
+    : attachKey ? "file:" + attachKey + (relayedFor ?? "") + "\0" + body
+    : body);
   const ticketHash = ticket && !reusable ? await sha256hex(ticket) : "";
   const cutoff = retentionCutoff(who.retention_days, now);
   const ticketRule = requireTicket && !reusable
     ? " AND EXISTS (SELECT 1 FROM send_tickets WHERE ticket_hash = ?6 AND participant_id = ?2 AND created_at > ?7)"
     : "";
+  // 첨부는 이 사람이 이 방에 방금 올린, 아직 글에 붙지 않은 것만 연결된다.
+  const attachmentRule = attachments.length
+    ? " AND (SELECT count(*) FROM attachments WHERE id IN (SELECT value FROM json_each(?16))" +
+      " AND room_id = ?1 AND created_by = ?2 AND message_id IS NULL AND created_at > ?17) = ?18"
+    : "";
   const insert = env.DB.prepare(
     "INSERT INTO messages (room_id, participant_id, body, body_hash, created_at, reply_to, relayed_for, question_route)" +
       " SELECT ?1, ?2, ?3, ?4, ?5, ?8, ?13, ?14 WHERE 1" +
       ticketRule +
+      attachmentRule +
       " AND NOT EXISTS (SELECT 1 FROM (SELECT body_hash FROM messages WHERE participant_id = ?2" +
       " ORDER BY id DESC LIMIT 1) WHERE body_hash = ?4)" +
       " AND NOT EXISTS (SELECT 1 FROM messages WHERE participant_id = ?2 AND body_hash = ?4 AND created_at > ?9)" +
@@ -751,9 +801,10 @@ export async function sendMessage(
     relayedFor,
     route,
     reusable ? who.ticket_generation : null,
+    ...(attachments.length ? [JSON.stringify(attachments), now - ATTACHMENT_PENDING_SECONDS, attachments.length] : []),
   );
   const day = now - (now % 86400);
-  const sendCost = 28 + targets.length * 8 + (image ? IMAGE_WRITE_RESERVE : 0);
+  const sendCost = 28 + targets.length * 8 + (image ? IMAGE_WRITE_RESERVE : 0) + attachments.length * 12;
   const attachment = image && imageBudget(env.DB, who.room_owner, who.id, image.data.length, now, imageUsageLimits(env));
   const { guards: statements, updates } = sendAdmission(env, who, now, day, sendCost);
   if (who.space_id) {
@@ -775,6 +826,13 @@ export async function sendMessage(
   statements.push(...(attachment?.checks ?? []), ...updates);
   const insertIndex = statements.length;
   statements.push(insert);
+  if (attachments.length) {
+    // changes()는 바로 위 글 INSERT의 행 수다. 글이 저장됐을 때만 첨부를 그 글에 묶는다.
+    statements.push(env.DB.prepare(
+      "UPDATE attachments SET message_id=last_insert_rowid() WHERE id IN (SELECT value FROM json_each(?))" +
+        " AND room_id=? AND message_id IS NULL AND changes()=1",
+    ).bind(JSON.stringify(attachments), who.room_id));
+  }
   if (attachment && image) statements.push(saveImage(env.DB, who.room_id, who.room_owner, image, imageSha!, now), ...attachment.hits);
   if (requireTicket) {
     // changes() is the row count of the INSERT just above, inside the same transaction
@@ -830,6 +888,13 @@ export async function sendMessage(
       .first();
     if (!live) throw new Refused("ticket_invalid");
   }
+  if (attachments.length) {
+    const valid = await env.DB.prepare(
+      "SELECT count(*) AS n FROM attachments WHERE id IN (SELECT value FROM json_each(?))" +
+        " AND room_id=? AND created_by=? AND message_id IS NULL AND created_at>?",
+    ).bind(JSON.stringify(attachments), who.room_id, who.id, now - ATTACHMENT_PENDING_SECONDS).first<number>("n");
+    if (valid !== attachments.length) throw new Refused("attachment_invalid");
+  }
   if (replyTo !== null) {
     const hit = await env.DB.prepare("SELECT 1 FROM messages WHERE id = ? AND room_id = ? AND created_at > ?")
       .bind(replyTo, who.room_id, cutoff)
@@ -856,6 +921,7 @@ export function renderRead(
     `# 쓰기 안내: 사용자가 답을 요청하면 같은 읽기 주소의 /read를 /send로 바꾸고, 방 열쇠 k를 유지한 채 c=확인값과 text=URL 인코딩한 본문을 붙이세요.`,
     `# 확인값은 ${TICKET_SECONDS / 60}분 안에 한 번 쓰며, 방 열쇠와 확인값을 공유하지 마세요.`,
     "# 이미지: 주소(GET) 방식으로는 직접 올릴 수 없습니다. 만든 이미지를 사용자에게 전달하면 사용자가 대신 올릴 수 있습니다.",
+    "# 첨부: 받은 파일은 /r/<방>/attachment/<번호>에 같은 열쇠 k를 붙여 GET으로 받으세요.",
     `# 새 글: ${messages.length}개` + (more ? " (더 있음: 다시 읽으세요)" : ""),
   ];
   for (const q of questions.filter((q) => q.participant_id === who.id && q.reply_id === null)) {
@@ -869,6 +935,10 @@ export function renderRead(
     const reply = m.reply_to ? ` (답장: ${m.reply_to})` : "";
     lines.push(`[${m.id}] ${when(m.created_at)} ${escapeHtml(m.sender)}(${kindLabel(m.sender_kind)})${relay}${reply}`);
     if (m.image) lines.push(`[이미지 #${m.id} ${m.image.mime} ${Math.ceil(m.image.bytes / 1000)}KB ${m.image.width}×${m.image.height}]`);
+    for (const a of m.attachments ?? []) {
+      lines.push(`[첨부 ${escapeHtml(a.filename)} ${a.mime} ${Math.ceil(a.bytes / 1000)}KB` +
+        ` /r/${who.room_id}/attachment/${a.id}]`);
+    }
     const cheered = reactions.get(m.id);
     if (cheered?.length) lines.push(`[공감 ${cheered.map((row) => `${row.emoji}${row.count}`).join(" ")}` +
       ` (${[...new Set(cheered.flatMap((row) => row.names))].map(escapeHtml).join(",")})]`);
@@ -908,13 +978,111 @@ export async function uploadImage(
   const caption = request.headers.get("x-mailbox-text");
   const { image_max_bytes: maximum, image_max_edge: maximumEdge } = imageUsageLimits(env);
   const id = await sendMessage(env, who, caption === null ? query.get("text") : decodedCaption(caption),
-    query.get("reply_to"), null, false, relay, async () => inspectImage(mime, await readImageInput(request, imageInputLimit(maximum)), maximum, maximumEdge), ctx);
+    query.get("reply_to"), null, false, relay, null,
+    async () => inspectImage(mime, await readImageInput(request, imageInputLimit(maximum)), maximum, maximumEdge), ctx);
   return json({ ok: true, id });
 }
 
 function decodedCaption(value: string) {
   try { return decodeURIComponent(value); }
   catch { throw new Refused("text_invalid"); }
+}
+
+/** 참가자 열쇠 경로에서도 방·공간이 살아 있는지 같은 트랜잭션에서 다시 확인한다. */
+export function participantRoomGuard(db: D1Database, who: Participant) {
+  return requireSql(db, "forbidden",
+    "EXISTS(SELECT 1 FROM participants p JOIN rooms r ON r.id=p.room_id JOIN spaces s ON s.id=r.owner_id" +
+      " WHERE p.id=? AND p.room_id=? AND p.key_hash=? AND p.key_epoch=? AND p.revoked=0 AND s.status='active')" +
+      " AND " + EPOCH_NOT_LOWERED,
+    who.id, who.room_id, who.key_hash, who.key_epoch, who.key_epoch);
+}
+
+/** 올린 파일의 이름·형식을 정하고 본문을 상한까지만 읽는다. JSON(base64)과 원본 바이트 둘 다 받는다. */
+async function attachmentInput(request: Request, env: Env, url: URL) {
+  const maximum = attachmentUsageLimits(env).attachment_max_bytes;
+  const kind = (request.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+  const rawName = request.headers.get("x-mailbox-filename") ?? url.searchParams.get("filename");
+  if (kind === "application/json") {
+    const data = await readBody(request, Math.ceil(maximum / 3) * 4 + 16_384);
+    const provisional = cleanFilename(data.filename ?? rawName, "");
+    const mime = cleanMime(data.mime_type ?? data.mime, provisional);
+    return {
+      filename: cleanFilename(data.filename ?? rawName, mime),
+      mime,
+      data: decodeAttachmentBase64(data.data_base64 ?? data.base64, maximum),
+    };
+  }
+  const provisional = cleanFilename(rawName, "");
+  const mime = cleanMime(kind, provisional);
+  return { filename: cleanFilename(rawName, mime), mime, data: await readAttachmentInput(request, maximum) };
+}
+
+export async function uploadAttachment(
+  request: Request, env: Env, url: URL, who: Participant, spaceGuard?: D1PreparedStatement,
+) {
+  if (!attachmentUploadsOn(env.ATTACHMENTS)) throw new Refused("attachment_disabled");
+  if (!who.space_id) throw new Refused("forbidden");
+  if (who.kind === "assistant" && who.delivery !== "header") throw new Refused("attachment_unsupported");
+  if (await exhausted(env, "attachment_upload", who.id)) throw new AttachmentLimit("participant_minute");
+  const input = await attachmentInput(request, env, url);
+  if (input.mime.startsWith("image/") && !inlineImage(input.mime, input.data)) throw new Refused("attachment_invalid");
+  const now = nowSeconds();
+  const day = now - (now % 86400);
+  const id = newId();
+  const sha = await attachmentDigest(input.data);
+  const saved = saveAttachment(env.DB, id, who.room_id, who.space_id, who.id, input.filename, input.mime, input.data, sha, now);
+  const budget = attachmentBudget(env.DB, who.space_id, who.id, input.data.length, now);
+  const scope = spaceLimit(env.DB, who.space_id, now, Boolean(spaceGuard), saved.cost, STOP_MUTATIONS,
+    spaceDailyWriteLimit(env.SPACE_DAILY_WRITE_LIMIT));
+  await env.DB.batch([
+    spaceGuard ?? participantRoomGuard(env.DB, who),
+    ...budget.checks, ...scope.guards, ...scope.updates,
+    ...saved.statements, ...budget.hits,
+    addWriteEstimate(env.DB, day, saved.cost),
+  ]).catch((e) => {
+    const reason = attachmentLimit(e) ?? refusal(e);
+    throw reason ?? e;
+  });
+  return json({
+    ok: true,
+    attachment: {
+      id,
+      filename: input.filename,
+      mime: input.mime,
+      bytes: input.data.length,
+      inline: inlineImage(input.mime, input.data),
+      download_url: `/api/rooms/${encodeURIComponent(who.room_id)}/attachments/${id}`,
+      get_url: `/r/${encodeURIComponent(who.room_id)}/attachment/${id}`,
+      expires_at: now + ATTACHMENT_PENDING_SECONDS,
+    },
+  });
+}
+
+export function downloadAttachment(
+  env: Env, room: string, id: string, who: Participant, owner: boolean, guard: D1PreparedStatement,
+) {
+  const now = nowSeconds();
+  const guards = [guard];
+  if (who.space_id) guards.push(retentionGuard(env.DB, who.space_id, who.retention_days, who.retention_rev));
+  return loadAttachment(env.DB, guards, room, id, { id: who.id, owner },
+    retentionCutoff(who.retention_days, now), now);
+}
+
+/** GET 주소로 읽는 비서(/r/:방/attachment/:번호?k=...)를 위한 경로. */
+async function participantAttachment(
+  request: Request, env: Env, url: URL, room: string, id: string,
+) {
+  if (request.method !== "GET") throw new Refused("method_not_allowed");
+  const who = await authenticate(env, request, room, keyFrom(request, url), "read", true);
+  if (url.searchParams.has("k") && who.space_id && who.delivery !== "get") throw new Refused("forbidden");
+  await takeParticipantRead(env.DB, who.id, nowSeconds(), who.space_id,
+    spaceDailyWriteLimit(env.SPACE_DAILY_WRITE_LIMIT), 4);
+  return downloadAttachment(env, room, attachmentId(id), who, false, participantRoomGuard(env.DB, who));
+}
+
+export function attachmentId(value: string) {
+  if (!/^[A-Za-z0-9_-]{12}$/.test(value)) throw new Refused("not_found");
+  return value;
 }
 
 async function participantImage(
@@ -996,7 +1164,7 @@ async function participantRoute(
     try {
       if (q.has("image_base64") || q.has("image_type")) throw new Refused("image_unsupported");
       const who = await authenticate(env, request, roomId, keyFrom(request, url), "send");
-      const id = await sendMessage(env, who, q.get("text"), q.get("reply_to"), q.get("c"), true, null, undefined, ctx);
+      const id = await sendMessage(env, who, q.get("text"), q.get("reply_to"), q.get("c"), true, null, null, undefined, ctx);
       return plain(`ok: ${id}\n`);
     } catch (e) {
       if (e instanceof DailyCapacity) throw e;
@@ -1020,7 +1188,7 @@ async function participantRoute(
       if (image && (!header || !/^application\/json(?:\s*;|$)/i.test(request.headers.get("content-type") ?? "")))
         throw new Refused("image_unsupported");
       const id = await sendMessage(env, who, data.text, data.reply_to, null, false, null,
-        image ? () => inspectImage(data.image_type, decodeImageBase64(data.image_base64, maximum), maximum, maximumEdge) : undefined, ctx);
+        data.attachment_ids, image ? () => inspectImage(data.image_type, decodeImageBase64(data.image_base64, maximum), maximum, maximumEdge) : undefined, ctx);
       return json({ ok: true, id });
     } catch (e) {
       if (e instanceof DailyCapacity || e instanceof ImageLimit ||
@@ -1229,10 +1397,11 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
   const parts = url.pathname.split("/").filter(Boolean);
   const participantPath = parts.length === 3 && parts[0] === "r";
   const imagePath = parts[0] === "r" && parts[2] === "image" && parts.length === 4;
+  const attachmentPath = parts[0] === "r" && parts[2] === "attachment" && parts.length === 4;
   const plainError = participantPath && request.method === "GET" && ["read", "send", "react"].includes(parts[2]);
   try {
     if (request.url.length > MAX_URL) return isApi ? apiError(new Refused("invalid")) : error("url_too_long", true);
-    if (isApi || isMcp || parts[0] === "admin" || participantPath || imagePath) {
+    if (isApi || isMcp || parts[0] === "admin" || participantPath || imagePath || attachmentPath) {
       const { estimate } = await recentCapacity(env.DB, nowSeconds());
       if (estimate >= STOP_TRAFFIC) throw new DailyCapacity();
       const mutation = request.method !== "GET" && request.method !== "HEAD" || participantPath && ["send", "react"].includes(parts[2]);
@@ -1252,7 +1421,7 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
       }
       return plain("ok\n");
     }
-    if (participantPath || imagePath) {
+    if (participantPath || imagePath || attachmentPath) {
       let roomId: string;
       try {
         roomId = decodeURIComponent(parts[1]);
@@ -1260,6 +1429,7 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
         return error("not_found", false);
       }
       if (parts[2] === "image") return await participantImage(request, env, url, roomId, parts[3], ctx);
+      if (parts[2] === "attachment") return await participantAttachment(request, env, url, roomId, parts[3]);
       return await participantRoute(request, env, url, roomId, parts[2], ctx);
     }
     if (parts[0] === "admin") return await adminRoute(request, env, url, parts);
@@ -1275,6 +1445,12 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
       if (e.retryAfter) response.headers.set("retry-after", String(e.retryAfter));
       return response;
     }
+    if (e instanceof AttachmentLimit) {
+      const response = json({ error: e.code, scope: e.scope, attachment: true, message: e.messageForUser,
+        retry_after: e.retryAfter }, 429);
+      if (e.retryAfter) response.headers.set("retry-after", String(e.retryAfter));
+      return response;
+    }
     const refused = refusal(e);
     if (refused instanceof DailyCapacity) {
       refreshCapacityOnRefusal(env.DB, refused);
@@ -1287,8 +1463,12 @@ async function handleRequest(request: Request, env: Env, url: URL, ctx?: Executi
       const { image_max_bytes, image_max_edge } = imageUsageLimits(env);
       return json({ error: refused.code, image_max_bytes, image_max_edge }, 413);
     }
+    if (refused?.code === "attachment_too_large") {
+      return json({ error: refused.code, attachment_max_bytes: attachmentUsageLimits(env).attachment_max_bytes }, 413);
+    }
     if (isApi) return apiError(e);
     if (parts[2] === "image" && refused) return refused.retryAfter ? retry(refused) : error(refused.code, false);
+    if (parts[2] === "attachment" && refused) return refused.retryAfter ? retry(refused) : error(refused.code, false);
     // never echo the exception or the request: either may contain a key
     return error("internal", false);
   }

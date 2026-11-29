@@ -1,8 +1,10 @@
 import { ASSISTANT_DEFAULTS, assistantDefault, DEFAULT_INTERVAL_MINUTES } from "../public/js/assistant-defaults.js";
 import {
   allow,
+  attachmentId,
   authenticate,
   currentEpoch,
+  downloadAttachment,
   EPOCH_NOT_LOWERED,
   exhausted,
   imageMessageId,
@@ -11,6 +13,7 @@ import {
   newId,
   newKey,
   nowSeconds,
+  participantRoomGuard,
   rateHit,
   readBody,
   readWithTicket,
@@ -20,6 +23,7 @@ import {
   sinceOf,
   sourceOf,
   TRUST_NOTICE,
+  uploadAttachment,
   uploadImage,
   type Env,
   type Participant,
@@ -38,6 +42,9 @@ import { avatarFields, readAvatars } from "./avatars";
 import { requireSql, refusal } from "./transaction";
 import { spaceLimit, spaceRateError, spaceReadHeadroom, takeParticipantRead, takeSpaceLimit, minute, type SpaceReadUsage } from "./traffic";
 import { imageUsageArgs, imageUsageLimits, imageUsageSql, imageUploadsOn, loadImage } from "./images";
+import {
+  attachmentUsageArgs, attachmentUsageLimits, attachmentUsageSql, attachmentUploadsOn, attachmentView,
+} from "./attachments";
 import { reactionGeneration, reactionValue, readReactions } from "./reactions";
 
 export async function serveAsset(request: Request, env: Env, url: URL) {
@@ -81,6 +88,10 @@ export function apiError(e: unknown) {
     image_too_large: 413,
     image_dimensions: 413,
     image_disabled: 503,
+    attachment_invalid: 400,
+    attachment_unsupported: 415,
+    attachment_too_large: 413,
+    attachment_disabled: 503,
     duplicate: 409,
     policy_changed: 409,
     name_taken: 409,
@@ -215,6 +226,9 @@ async function messages(request: Request, env: Env, url: URL, room: string, body
       image_uploads: imageUploadsOn(env.IMAGE_UPLOADS),
       image_max_bytes: imageUsageLimits(env).image_max_bytes,
       image_max_edge: imageUsageLimits(env).image_max_edge,
+      attachment_uploads: attachmentUploadsOn(env.ATTACHMENTS),
+      attachment_max_bytes: attachmentUsageLimits(env).attachment_max_bytes,
+      attachment_max_files: attachmentUsageLimits(env).attachment_max_files,
       more,
       next,
       ...(boundary !== undefined ? { previous } : {}),
@@ -224,6 +238,7 @@ async function messages(request: Request, env: Env, url: URL, room: string, body
       messages: page.map(({ body, ...m }) => ({
         ...m,
         text: body,
+        ...(m.attachments?.length ? { attachments: m.attachments.map((a) => attachmentView(room, a)) } : {}),
         reactions: reactions.get(m.id) ?? [],
         relay_label: m.relayed_for ? "사용자가 대신 올림" : null,
       })),
@@ -237,6 +252,7 @@ async function messages(request: Request, env: Env, url: URL, room: string, body
     null,
     false,
     body.relayed_for,
+    body.attachment_ids,
   );
   return json({ ok: true, id });
 }
@@ -286,6 +302,26 @@ async function deleteMessage(request: Request, env: Env, room: string, messageId
     db.prepare("DELETE FROM explicit_room_deletion WHERE room_id=?1").bind(room),
   ]).catch(e => spaceRateError(db, who.space_id!, now, e));
   if (!results[removeIndex].results.length) throw new Refused("not_found");
+  return json({ deleted: true, id });
+}
+
+/** 첨부 하나를 지운다. 공간 열쇠(방장)는 방 안의 어떤 첨부든, 참가자 열쇠는 자기가 올린 것만 지운다. */
+async function deleteAttachment(request: Request, env: Env, room: string, rawId: string, space?: Space) {
+  const id = attachmentId(rawId);
+  const who = await messageActor(request, env, room, space);
+  const db = env.DB;
+  const now = nowSeconds();
+  const scope = spaceLimit(db, who.space_id!, now, Boolean(who.space_guard), 14, STOP_MUTATIONS,
+    spaceDailyWriteLimit(env.SPACE_DAILY_WRITE_LIMIT));
+  const results = await db.batch([
+    space?.guard ?? guestRoomGuard(db, who),
+    retentionGuard(db, who.space_id!, who.retention_days, who.retention_rev),
+    ...scope.guards,
+    ...scope.updates,
+    db.prepare("DELETE FROM attachments WHERE id=? AND room_id=? AND (?=1 OR created_by=?) RETURNING id")
+      .bind(id, room, space ? 1 : 0, who.id),
+  ]).catch(e => spaceRateError(db, who.space_id!, now, e));
+  if (!results.at(-1)?.results.length) throw new Refused("not_found");
   return json({ deleted: true, id });
 }
 
@@ -364,19 +400,21 @@ async function mySpace(env: Env, space: Space, action: string, method: string, b
         "daily_post_limit,retention_rev AS retention_revision,assistant_defaults FROM spaces WHERE id=?").bind(id),
       db
         .prepare("SELECT (SELECT COUNT(*) FROM rooms WHERE owner_id=?) AS rooms," + dayCount + " AS messages_today," +
-          estimatedWrites + " AS service_write_estimate," + imageUsageSql)
-        .bind(id, "space_posts", id, dayStart(), ...estimateBindings(dayStart()), ...imageUsageArgs(id)),
+          estimatedWrites + " AS service_write_estimate," + imageUsageSql + "," + attachmentUsageSql)
+        .bind(id, "space_posts", id, dayStart(), ...estimateBindings(dayStart()), ...imageUsageArgs(id),
+          ...attachmentUsageArgs(id)),
       db.prepare("UPDATE spaces SET last_seen_at=unixepoch() WHERE id=? AND last_seen_at<unixepoch()-60").bind(id),
     ]);
     const { assistant_defaults, ...row } = info.results[0];
     const { service_write_estimate, ...spaceUsage } = usage.results[0];
     const estimate = Number(service_write_estimate);
     return json({ ...row, assistant_defaults: JSON.parse(assistant_defaults as string), limits: {
-      ...SPACE_LIMITS, ...imageUsageLimits(env), rooms: row.room_limit, participants: row.participant_limit, retention_days: row.retention_days,
+      ...SPACE_LIMITS, ...imageUsageLimits(env), ...attachmentUsageLimits(env), rooms: row.room_limit, participants: row.participant_limit, retention_days: row.retention_days,
       messages_per_day: row.daily_post_limit, max_messages_per_day: MAX_DAILY_POST_LIMIT,
       max_rooms: MAX_ROOMS, max_participants: MAX_ROOM_PARTICIPANTS,
       space_daily_write_limit: space.allocation, space_requests_per_day: LIMITS.space_day[0],
-    }, image_uploads: imageUploadsOn(env.IMAGE_UPLOADS), usage: { ...spaceUsage, service_capacity: {
+    }, image_uploads: imageUploadsOn(env.IMAGE_UPLOADS),
+      attachment_uploads: attachmentUploadsOn(env.ATTACHMENTS), usage: { ...spaceUsage, service_capacity: {
       stage: capStage(estimate), percent: Math.floor(estimate * 100 / SPACE_LIMITS.d1_writes_per_day),
     } } });
   }
@@ -736,11 +774,14 @@ export async function api(request: Request, env: Env, url: URL) {
   const [root, room, part, ...tail] = action.split("/");
   const imageUpload = root === "rooms" && !!room && part === "image" && !tail.length && method === "POST";
   const imageDownload = root === "rooms" && !!room && part === "image" && tail.length === 1 && method === "GET";
+  const fileUpload = root === "rooms" && !!room && part === "attachments" && !tail.length && method === "POST";
+  const fileDownload = root === "rooms" && !!room && part === "attachments" && tail.length === 1 && method === "GET";
+  const fileDelete = root === "rooms" && !!room && part === "attachments" && tail.length === 1 && method === "DELETE";
   const messageDelete = root === "rooms" && !!room && part === "messages" && tail.length === 1 && method === "DELETE";
   const messageReact = root === "rooms" && !!room && part === "messages" && tail.length === 2 && tail[1] === "react" &&
     method === "POST";
   const reactionSnapshotRoute = root === "rooms" && !!room && part === "reactions" && !tail.length && method === "GET";
-  const body = imageUpload || ["GET", "HEAD"].includes(method) ? {} : await readBody(request);
+  const body = imageUpload || fileUpload || ["GET", "HEAD"].includes(method) ? {} : await readBody(request);
   if ("k" in body || "key" in body) throw new Refused("invalid");
   if (["spaces", "spaces/recover"].includes(action) && method === "POST") {
     if (memberKey || bearer) throw new Refused("invalid");
@@ -756,8 +797,18 @@ export async function api(request: Request, env: Env, url: URL) {
   const roomList = action === "rooms" && method === "GET";
   const exportRoute = root === "rooms" && room && part === "export" && method === "GET" && !tail.length;
   const rosterRoute = root === "rooms" && room && part === "participants" && method === "GET" && !tail.length;
-  const readCost = exportRoute ? EXPORT_READ_COST : rosterRoute || imageDownload || reactionSnapshotRoute ? 3 : 2;
-  const space = bearer ? await spaceCredential(request, env, revoke, messageRoute || imageUpload || bulkWrite || roomList || messageReact, readCost) : undefined;
+  const readCost = exportRoute ? EXPORT_READ_COST : rosterRoute || imageDownload || fileDownload || reactionSnapshotRoute ? 3 : 2;
+  const space = bearer ? await spaceCredential(request, env, revoke, messageRoute || imageUpload || fileUpload || bulkWrite || roomList || messageReact, readCost) : undefined;
+  if (fileUpload) return uploadAttachment(request, env, url, await messageActor(request, env, room, space), space?.guard);
+  if (fileDownload) {
+    const who = await messageActor(request, env, room, space);
+    const db = env.DB;
+    if (!space) await takeParticipantRead(db, who.id, nowSeconds(), who.space_id,
+      spaceDailyWriteLimit(env.SPACE_DAILY_WRITE_LIMIT), readCost);
+    return downloadAttachment(env, room, attachmentId(tail[0]), who, Boolean(space),
+      space?.guard ?? participantRoomGuard(db, who));
+  }
+  if (fileDelete) return deleteAttachment(request, env, room, tail[0], space);
   if (imageUpload) {
     const relay = request.headers.get("x-mailbox-relayed-for");
     return uploadImage(request, env, url, await messageActor(request, env, room, space), relay);

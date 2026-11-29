@@ -1,7 +1,7 @@
 // 아르센 우편함 v2 메인 앱 컨트롤러 (화면 1~9 라우팅 · 폴링 · 보안 수칙 통합)
 
-import { apiRequest, isAuthRefusal } from "./api.js?v=2.5.14";
-import { applyChatPreferences, notifyAssistantReply, openChatSettings, shouldSubmitMessage } from "./chat-settings.js?v=2.5.14";
+import { apiRequest, isAuthRefusal } from "./api.js?v=2.8.0";
+import { applyChatPreferences, notifyAssistantReply, openChatSettings, shouldSubmitMessage } from "./chat-settings.js?v=2.8.0";
 import {
   BRAND_NAME,
   HERO_TAGLINE,
@@ -17,7 +17,7 @@ import {
   errorMessage,
   kindMeta,
   validateMessageInput,
-} from "./constants.js?v=2.5.14";
+} from "./constants.js?v=2.8.0";
 import {
   buildAvatar,
   buildHeroIllustration,
@@ -36,7 +36,7 @@ import {
   isLongMessage,
   nowSeconds,
   refreshLiveCheckNodes,
-} from "./dom.js?v=2.5.14";
+} from "./dom.js?v=2.8.0";
 import {
   clearRoomKey,
   clearSpaceKey,
@@ -50,7 +50,7 @@ import {
   setRoomRemember,
   setSpaceKey,
   setSpaceRemember,
-} from "./keystore.js?v=2.5.14";
+} from "./keystore.js?v=2.8.0";
 import {
   createSheetManager,
   makeTwoStepButton,
@@ -62,18 +62,19 @@ import {
   openRoomCreateSheet,
   openRoomManageSheet,
   serverParticipantStatus,
-} from "./sheets.js?v=2.5.14&history=2&maintenance=1";
-import { PARTICIPANT_FILTERS, participantNotes, participantRole, participantRoleLabel } from "./participant-avatar.js?v=2.5.14";
-import { initTheme } from "./theme.js?v=2.5.14";
-import { createImagePicker, createImageViewer, formatImageBytes, postImage } from "./images.js?v=2.5.14";
-import { createMentionPicker } from "./mention.js?v=2.5.14";
+} from "./sheets.js?v=2.8.0&history=2&maintenance=1";
+import { PARTICIPANT_FILTERS, participantNotes, participantRole, participantRoleLabel } from "./participant-avatar.js?v=2.8.0";
+import { initTheme } from "./theme.js?v=2.8.0";
+import { createImagePicker, createImageViewer, formatImageBytes, postImage } from "./images.js?v=2.8.0";
+import { createAttachmentPicker, createAttachmentViewer } from "./attachments.js?v=2.8.0";
+import { createMentionPicker } from "./mention.js?v=2.8.0";
 import {
   announceNewMessages,
   buildMicButton,
   buildVoiceStatusBar,
   buildVoiceToggleButton,
   stopVoiceSession,
-} from "./voice.js?v=2.5.14";
+} from "./voice.js?v=2.8.0";
 
 initTheme();
 initViewportHeight();
@@ -83,6 +84,7 @@ const appRoot = document.getElementById("app-root");
 const sheetRoot = document.getElementById("sheet-root");
 const sheets = createSheetManager(sheetRoot);
 const imageViewer = createImageViewer();
+const attachmentViewer = createAttachmentViewer();
 const SPACE_KEY_ONCE_NOTICE = "이 링크가 로그인 열쇠예요(1회만 표시). 서버에 원문이 남지 않아 다시 볼 수 없으니 지금 복사해 보관하세요.";
 let composerPicker;
 
@@ -123,6 +125,10 @@ const state = {
   imageMaxBytes: undefined,
   imageMaxEdge: undefined,
   imageDraft: null,
+  attachmentUploads: false,
+  attachmentMaxBytes: undefined,
+  attachmentMaxFiles: 3,
+  attachmentDrafts: [],
   imageRevision: null,
   reactionGeneration: null,
   memberFilter: "all",
@@ -182,6 +188,11 @@ function resetImages() {
   state.imageUploads = false;
   state.imageMaxBytes = undefined;
   state.imageMaxEdge = undefined;
+  state.attachmentUploads = false;
+  state.attachmentMaxBytes = undefined;
+  state.attachmentMaxFiles = 3;
+  state.attachmentDrafts = [];
+  attachmentViewer.clear();
   composerPicker = undefined;
 }
 
@@ -260,6 +271,7 @@ function pruneExpiredMessagesNow() {
   const openMessageId = sheetRoot.querySelector(".message-full-text")?.dataset.messageId;
   if (openMessageId && !state.messages.some((message) => String(message.id) === openMessageId)) sheets.closeSheet();
   imageViewer.keep(state.messages.filter((message) => message.image).map(({ id }) => id));
+  attachmentViewer.keep(state.messages.flatMap((message) => (message.attachments ?? []).map((item) => item.id)));
   return state.messages.length !== beforeLen;
 }
 
@@ -1679,6 +1691,9 @@ async function pollCurrentRoom(initial = false, refreshOverview = false) {
     state.imageUploads = msgData.image_uploads === true;
     state.imageMaxBytes = msgData.image_max_bytes;
     state.imageMaxEdge = msgData.image_max_edge;
+    state.attachmentUploads = msgData.attachment_uploads === true;
+    state.attachmentMaxBytes = msgData.attachment_max_bytes;
+    state.attachmentMaxFiles = Number.isSafeInteger(msgData.attachment_max_files) ? msgData.attachment_max_files : 3;
     if (Number.isSafeInteger(msgData.room?.image_revision)) {
       const changed = state.imageRevision !== null && state.imageRevision !== msgData.room.image_revision;
       state.imageRevision = msgData.room.image_revision;
@@ -2291,6 +2306,12 @@ function renderMessagesTimeline(scrollBox, prepended = false) {
           await pollCurrentRoom(true, true);
         },
       }) : null,
+      m.attachments?.length ? attachmentViewer.render(m, {
+        room: room.room_id,
+        auth,
+        isCurrent,
+        onError: (err) => { if (isCurrent() && isAuthRefusal(err)) handleDefinitiveAuthRefusal(err, isGuest); },
+      }) : null,
       m.text ? bodyNode : null,
       buildQuestionStatus(m, isGuest),
       expandBtn,
@@ -2781,7 +2802,18 @@ function buildComposer({ isGuest }) {
     setDraft: (value) => { state.imageDraft = value; },
     changed: () => syncInputState(),
   });
-  composerPicker = { refresh: () => { imagePicker.refresh(); syncSendButton(); } };
+  const attachmentPicker = createAttachmentPicker(textarea, {
+    available: () => state.attachmentUploads,
+    room: () => (isGuest ? state.guestRoomId : state.currentRoomId),
+    auth: () => (isGuest ? { participantKey: getRoomKey(state.guestRoomId) } : { spaceKey: getSpaceKey() }),
+    maxBytes: () => state.attachmentMaxBytes ?? 2_000_000,
+    maxFiles: () => state.attachmentMaxFiles ?? 3,
+    active: () => session === state.sessionGen && roomView === state.roomGen && textarea.isConnected,
+    getDrafts: () => state.attachmentDrafts,
+    setDrafts: (value) => { state.attachmentDrafts = value; },
+    changed: () => syncInputState(),
+  });
+  composerPicker = { refresh: () => { imagePicker.refresh(); attachmentPicker.refresh(); syncSendButton(); } };
   // 전송 키(keydown) 판정보다 먼저 붙어야 팝업이 Enter를 먼저 가로챌 수 있다.
   const mentionPicker = createMentionPicker(textarea, {
     getMembers: currentParticipants,
@@ -2790,7 +2822,9 @@ function buildComposer({ isGuest }) {
   });
   function syncSendButton() {
     const hasImage = state.imageUploads && Boolean(state.imageDraft);
-    sendBtn.disabled = sending || imagePicker.working || (!textarea.value.trim() && !hasImage) ||
+    const hasFiles = state.attachmentDrafts.some((draft) => draft.id && !draft.uploading);
+    sendBtn.disabled = sending || imagePicker.working || attachmentPicker.uploading ||
+      (!textarea.value.trim() && !hasImage && !hasFiles) ||
       Boolean(validateMessageInput(textarea.value));
   }
   function syncInputState() {
@@ -2840,13 +2874,19 @@ function buildComposer({ isGuest }) {
       className: "composer-wrap",
       onSubmit: async (e) => {
         e.preventDefault();
-        if (sending || imagePicker.working) return;
+        if (sending || imagePicker.working || attachmentPicker.uploading) return;
         const raw = textarea.value;
         const err = validateMessageInput(raw);
         const image = state.imageDraft?.blob;
-        if (err || (!raw.trim() && !image)) return;
+        const files = state.attachmentDrafts.filter((draft) => draft.id && !draft.uploading).map((draft) => draft.id);
+        if (err || (!raw.trim() && !image && !files.length)) return;
         if (image && !state.imageUploads) {
           feedback.textContent = errorMessage({ code: "image_disabled" });
+          feedback.hidden = false;
+          return;
+        }
+        if (files.length && !state.attachmentUploads) {
+          feedback.textContent = errorMessage({ code: "attachment_disabled" });
           feedback.hidden = false;
           return;
         }
@@ -2859,6 +2899,7 @@ function buildComposer({ isGuest }) {
         failed = false;
         sendBtn.disabled = true;
         imagePicker.lock(true);
+        attachmentPicker.lock(true);
         const auth = isGuest ? { participantKey: getRoomKey(roomId) } : { spaceKey: getSpaceKey() };
         if (image) {
           feedback.textContent = "올리는 중…";
@@ -2871,11 +2912,13 @@ function buildComposer({ isGuest }) {
             ...auth,
             body: {
               text: raw.trim(),
+              ...(files.length ? { attachment_ids: files } : {}),
               ...(state.replyTo ? { reply_to: state.replyTo.id } : {}),
             },
           });
           if (generation !== state.sessionGen || view !== state.roomGen) return;
           imagePicker.clear();
+          attachmentPicker.clear();
           mentionPicker.close();
           textarea.value = "";
           textarea.rows = 1;
@@ -2896,6 +2939,7 @@ function buildComposer({ isGuest }) {
           sending = false;
           if (generation === state.sessionGen && view === state.roomGen) {
             imagePicker.lock(false);
+            attachmentPicker.lock(false);
             syncSendButton();
             if (!failed) feedback.hidden = true;
           }
@@ -2905,10 +2949,12 @@ function buildComposer({ isGuest }) {
     el("div", { id: "composer-reply-bar", className: "reply-bar", hidden: true }),
     buildVoiceStatusBar(),
     imagePicker.bar,
+    attachmentPicker.bar,
     el("div", { className: "composer-row", role: "group", "aria-label": "메시지 작성" },
-      mentionPicker.element, ...imagePicker.buttons, relayBtn, textarea, buildMicButton(), sendBtn),
+      mentionPicker.element, ...imagePicker.buttons, ...attachmentPicker.buttons, relayBtn, textarea, buildMicButton(), sendBtn),
     shortcutHint,
     imagePicker.status,
+    attachmentPicker.status,
     feedback,
   );
 
@@ -3232,6 +3278,11 @@ function buildSettingsPane() {
             el("div", { className: "usage-stat-label", text: "이미지 저장량" }),
             el("div", { className: "usage-stat-val", text: `${formatImageBytes(usage.image_storage_bytes)} / ${formatImageBytes(limits.image_storage_bytes)}` }),
             el("div", { className: "usage-stat-label", text: `오늘 ${usage.images_today} / ${limits.images_per_day}장 · 한 장 ${formatImageBytes(limits.image_max_bytes)}까지` }),
+          ) : null,
+          Number.isFinite(usage?.attachment_storage_bytes) ? el("div", { className: "usage-stat" },
+            el("div", { className: "usage-stat-label", text: "첨부 파일 저장량" }),
+            el("div", { className: "usage-stat-val", text: `${formatImageBytes(usage.attachment_storage_bytes)} / ${formatImageBytes(limits.attachment_storage_bytes)}` }),
+            el("div", { className: "usage-stat-label", text: `오늘 ${usage.attachments_today} / ${limits.attachments_per_day}개 · 한 개 ${formatImageBytes(limits.attachment_max_bytes)}까지` }),
           ) : null,
           capacity ? el("div", { className: "usage-stat" },
             el("div", { className: "usage-stat-label", text: "오늘 우편함 서비스 사용량 (추정)" }),
