@@ -11,6 +11,7 @@ import { requireSql, refusal } from "./transaction";
 import { rejectRecentlyDenied, rememberDenied } from "./auth-window";
 import { api, apiError, serveAsset, setReaction } from "./v2";
 import { mcp } from "./mcp";
+import { schedulePokeWake } from "./poke";
 import { assistantText, humanLink } from "./guide";
 import { cleanName, cleanText, isPreviewBot, LIMITS, Refused } from "./policy";
 import {
@@ -44,6 +45,9 @@ export interface Env extends ImageSettings {
   KEY_EPOCH?: string;
   /** e.g. https://mailbox.example.test ; empty = the request's own origin. */
   PUBLIC_BASE_URL?: string;
+  /** Poke Inbound API key (a Worker secret). Set = a message that calls 포크 in the 승현 비서실 room wakes
+   * that room's Poke. Unset = no wake-up calls are made. */
+  POKE_API_KEY?: string;
 }
 
 export const RETENTION_SECONDS = 30 * 86400;
@@ -673,6 +677,7 @@ export async function sendMessage(
   requireTicket: boolean,
   relay: unknown = null,
   upload?: () => Promise<ImageData> | ImageData,
+  ctx?: ExecutionContext,
 ): Promise<number> {
   if (await exhausted(env, "send", who.id) ||
       (!who.space_guard && await exhausted(env, "send_day", who.id)))
@@ -800,7 +805,12 @@ export async function sendMessage(
   }
   const row = result[insertIndex].results[0];
   // Sending does not move the sender's read position: unread messages from others stay unread (review P2).
-  if (row) return row.id;
+  if (row) {
+    // Only after the message is really stored: a call for 포크 in the 비서실 room wakes that room's
+    // Poke in the background, so this response is never held up by it.
+    schedulePokeWake(env, ctx, who, row.id, body, replyTo);
+    return row.id;
+  }
   // Only the attempt counters changed. Work out which rule refused the message.
   const live = await env.DB.prepare(
     "SELECT 1 FROM participants WHERE id = ? AND key_hash = ? AND revoked = 0 AND key_epoch = ?",
@@ -891,13 +901,14 @@ export function imageMessageId(value: string) {
 
 export async function uploadImage(
   request: Request, env: Env, url: URL, who: Participant, relay: string | null = null,
+  ctx?: ExecutionContext,
 ) {
   const query = url.searchParams;
   const mime = request.headers.get("content-type")?.toLowerCase();
   const caption = request.headers.get("x-mailbox-text");
   const { image_max_bytes: maximum, image_max_edge: maximumEdge } = imageUsageLimits(env);
   const id = await sendMessage(env, who, caption === null ? query.get("text") : decodedCaption(caption),
-    query.get("reply_to"), null, false, relay, async () => inspectImage(mime, await readImageInput(request, imageInputLimit(maximum)), maximum, maximumEdge));
+    query.get("reply_to"), null, false, relay, async () => inspectImage(mime, await readImageInput(request, imageInputLimit(maximum)), maximum, maximumEdge), ctx);
   return json({ ok: true, id });
 }
 
@@ -906,11 +917,13 @@ function decodedCaption(value: string) {
   catch { throw new Refused("text_invalid"); }
 }
 
-async function participantImage(request: Request, env: Env, url: URL, room: string, messageId?: string) {
+async function participantImage(
+  request: Request, env: Env, url: URL, room: string, messageId?: string, ctx?: ExecutionContext,
+) {
   if (!messageId && request.method === "POST") {
     if (url.searchParams.has("k")) throw new Refused("key_conflict");
     const who = await authenticate(env, request, room, request.headers.get("x-mailbox-key"), "send");
-    return uploadImage(request, env, url, who);
+    return uploadImage(request, env, url, who, null, ctx);
   }
   if (messageId && request.method === "GET") {
     const who = await authenticate(env, request, room, keyFrom(request, url), "read", true);
@@ -926,7 +939,9 @@ async function participantImage(request: Request, env: Env, url: URL, room: stri
 }
 
 // ---- participant routes -----------------------------------------------------------------------------
-async function participantRoute(request: Request, env: Env, url: URL, roomId: string, action: string) {
+async function participantRoute(
+  request: Request, env: Env, url: URL, roomId: string, action: string, ctx?: ExecutionContext,
+) {
   const q = url.searchParams;
   if (action === "read" && request.method === "GET") {
     try {
@@ -981,7 +996,7 @@ async function participantRoute(request: Request, env: Env, url: URL, roomId: st
     try {
       if (q.has("image_base64") || q.has("image_type")) throw new Refused("image_unsupported");
       const who = await authenticate(env, request, roomId, keyFrom(request, url), "send");
-      const id = await sendMessage(env, who, q.get("text"), q.get("reply_to"), q.get("c"), true);
+      const id = await sendMessage(env, who, q.get("text"), q.get("reply_to"), q.get("c"), true, null, undefined, ctx);
       return plain(`ok: ${id}\n`);
     } catch (e) {
       if (e instanceof DailyCapacity) throw e;
@@ -1005,7 +1020,7 @@ async function participantRoute(request: Request, env: Env, url: URL, roomId: st
       if (image && (!header || !/^application\/json(?:\s*;|$)/i.test(request.headers.get("content-type") ?? "")))
         throw new Refused("image_unsupported");
       const id = await sendMessage(env, who, data.text, data.reply_to, null, false, null,
-        image ? () => inspectImage(data.image_type, decodeImageBase64(data.image_base64, maximum), maximum, maximumEdge) : undefined);
+        image ? () => inspectImage(data.image_type, decodeImageBase64(data.image_base64, maximum), maximum, maximumEdge) : undefined, ctx);
       return json({ ok: true, id });
     } catch (e) {
       if (e instanceof DailyCapacity || e instanceof ImageLimit ||
@@ -1208,7 +1223,7 @@ export function purge(env: Env): Promise<number> {
 }
 
 // ---- entry ---------------------------------------------------------------------------------------------
-async function handleRequest(request: Request, env: Env, url: URL): Promise<Response> {
+async function handleRequest(request: Request, env: Env, url: URL, ctx?: ExecutionContext): Promise<Response> {
   const isApi = url.pathname.startsWith("/api/");
   const isMcp = url.pathname === "/mcp";
   const parts = url.pathname.split("/").filter(Boolean);
@@ -1226,7 +1241,7 @@ async function handleRequest(request: Request, env: Env, url: URL): Promise<Resp
       if (mutation && !credentialRepair) await requireCapacity(env.DB, STOP_MUTATIONS);
     }
     if (isApi) return await api(request, env, url);
-    if (isMcp) return await mcp(request, env, url);
+    if (isMcp) return await mcp(request, env, url, ctx);
     if (url.pathname === "/healthz" && request.method === "GET") {
       // the operator's check after a deploy, rollback or restore: a bad KEY_EPOCH is reported here
       try {
@@ -1244,8 +1259,8 @@ async function handleRequest(request: Request, env: Env, url: URL): Promise<Resp
       } catch {
         return error("not_found", false);
       }
-      if (parts[2] === "image") return await participantImage(request, env, url, roomId, parts[3]);
-      return await participantRoute(request, env, url, roomId, parts[2]);
+      if (parts[2] === "image") return await participantImage(request, env, url, roomId, parts[3], ctx);
+      return await participantRoute(request, env, url, roomId, parts[2], ctx);
     }
     if (parts[0] === "admin") return await adminRoute(request, env, url, parts);
     if (env.ASSETS && ["GET", "HEAD"].includes(request.method)) return await serveAsset(request, env, url);
@@ -1280,7 +1295,7 @@ async function handleRequest(request: Request, env: Env, url: URL): Promise<Resp
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const secureOrigin = `https://${url.host}`;
     const publicHost = env.PUBLIC_BASE_URL?.replace(/\/$/, "") === secureOrigin;
@@ -1291,7 +1306,7 @@ export default {
         status: 308, headers: { ...SECURITY_HEADERS, location: secureOrigin + url.pathname },
       });
     }
-    const response = await handleRequest(request, env, url);
+    const response = await handleRequest(request, env, url, ctx);
     if (publicHost && url.protocol === "https:") response.headers.set("strict-transport-security", "max-age=15552000");
     return response;
   },

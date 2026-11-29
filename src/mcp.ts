@@ -191,10 +191,10 @@ async function readTool(env: Env, who: Participant, args: Record<string, unknown
   });
 }
 
-async function sendTool(env: Env, who: Participant, args: Record<string, unknown>): Promise<ToolResult> {
+async function sendTool(env: Env, who: Participant, args: Record<string, unknown>, ctx?: ExecutionContext): Promise<ToolResult> {
   if (typeof args.text !== "string" || !args.text.trim()) return failed("error: text_missing — 보낼 본문(text)이 없습니다.");
   const reply = args.reply_to === undefined || args.reply_to === null ? null : integer(args.reply_to, 1, Number.MAX_SAFE_INTEGER, 1);
-  const id = await sendMessage(env, who, args.text, reply, null, false);
+  const id = await sendMessage(env, who, args.text, reply, null, false, null, undefined, ctx);
   return text({ ok: true, id, sender: who.name, room: who.room_name });
 }
 
@@ -221,7 +221,7 @@ async function rosterTool(env: Env, who: Participant): Promise<ToolResult> {
   });
 }
 
-async function callTool(params: Record<string, unknown>, env: Env, who: Participant): Promise<ToolResult> {
+async function callTool(params: Record<string, unknown>, env: Env, who: Participant, ctx?: ExecutionContext): Promise<ToolResult> {
   const name = params.name;
   const args = typeof params.arguments === "object" && params.arguments !== null && !Array.isArray(params.arguments)
     ? (params.arguments as Record<string, unknown>)
@@ -229,7 +229,7 @@ async function callTool(params: Record<string, unknown>, env: Env, who: Particip
   if (typeof name !== "string") throw new RpcFault(-32602, "tool name required");
   try {
     if (name === "read_messages") return await readTool(env, who, args);
-    if (name === "send_message") return await sendTool(env, who, args);
+    if (name === "send_message") return await sendTool(env, who, args, ctx);
     if (name === "react_message") return await reactTool(env, who, args);
     if (name === "list_participants") return await rosterTool(env, who);
   } catch (e) {
@@ -244,7 +244,7 @@ async function callTool(params: Record<string, unknown>, env: Env, who: Particip
   throw new RpcFault(-32602, "unknown tool: " + name);
 }
 
-async function handleCall(call: RpcCall, env: Env, who: Participant): Promise<unknown> {
+async function handleCall(call: RpcCall, env: Env, who: Participant, ctx?: ExecutionContext): Promise<unknown> {
   switch (call.method) {
     case "initialize": {
       const asked = call.params.protocolVersion;
@@ -263,7 +263,7 @@ async function handleCall(call: RpcCall, env: Env, who: Participant): Promise<un
     case "tools/list":
       return { tools: MCP_TOOLS };
     case "tools/call":
-      return await callTool(call.params, env, who);
+      return await callTool(call.params, env, who, ctx);
     case "resources/list":
       return { resources: [] };
     case "prompts/list":
@@ -296,7 +296,7 @@ function failureResponse(e: unknown, id: RpcId): Response | null {
 }
 
 /** POST /mcp : JSON-RPC 2.0 (single object or batch). Notifications are acknowledged with 202. */
-export async function mcp(request: Request, env: Env, url: URL): Promise<Response> {
+export async function mcp(request: Request, env: Env, url: URL, ctx?: ExecutionContext): Promise<Response> {
   if (request.method !== "POST") {
     const response = json({ error: "method_not_allowed", hint: "MCP는 POST(JSON-RPC 2.0)와 Streamable HTTP로만 받습니다." }, 405);
     response.headers.set("allow", "POST");
@@ -329,7 +329,7 @@ export async function mcp(request: Request, env: Env, url: URL): Promise<Respons
   for (const call of calls) {
     if (!call.hasId) continue; // notification: acknowledged, never answered
     try {
-      answers.push({ jsonrpc: "2.0", id: call.id, result: await handleCall(call, env, who) });
+      answers.push({ jsonrpc: "2.0", id: call.id, result: await handleCall(call, env, who, ctx) });
     } catch (e) {
       if (e instanceof RpcFault) answers.push(rpcError(call.id, e.code, e.message));
       else {

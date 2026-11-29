@@ -4,4 +4,5 @@ node_modules/
 wrangler.self-host.jsonc
 .env
 .env.*
+.secrets/
 *.log
